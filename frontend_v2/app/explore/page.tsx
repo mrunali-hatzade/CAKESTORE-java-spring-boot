@@ -459,7 +459,7 @@ function ExploreContent() {
   return (
     <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 flex-1 w-full">
       {/* Explorer Header */}
-      <div className="text-center max-w-2xl mx-auto mb-8">
+      <div className="text-center max-w-2xl mx-auto mb-8 animate-fade-in-up">
         <h1 className="font-serif font-bold text-3xl sm:text-4xl text-brand-espresso">
           Explore Artisanal Bakeries
         </h1>
@@ -469,11 +469,12 @@ function ExploreContent() {
       </div>
 
       {/* Dual Filter Search Bar */}
-      <div className="max-w-2xl mx-auto mb-3">
+      <div className="max-w-2xl mx-auto mb-3 animate-fade-in-up">
         <SearchBar
           initialSearch={searchQuery}
           initialLocation={locationQuery}
           onSearch={handleSearch}
+          className="shadow-elevated rounded-2xl hover:shadow-glow transition-shadow duration-300"
         />
       </div>
 

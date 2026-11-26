@@ -410,11 +410,10 @@ export default function OrderTrackingPage() {
             <div className="grid grid-cols-4 gap-2 text-center text-xs">
               {/* Step 1: Received */}
               <div className="flex flex-col items-center">
-                <div className={`w-10 h-10 rounded-2xl flex items-center justify-center mb-1.5 transition-all ${
-                  order.status === 'PENDING'
+                <div className={`w-10 h-10 rounded-2xl flex items-center justify-center mb-1.5 transition-all ${order.status === 'PENDING'
                     ? 'bg-brand-plum text-white shadow-xs animate-pulse ring-4 ring-brand-plum/20'
                     : 'bg-brand-blush text-brand-plum font-bold'
-                }`}>
+                  }`}>
                   <Clock className="w-5 h-5" />
                 </div>
                 <span className={`font-semibold ${order.status === 'PENDING' ? 'text-brand-plum' : 'text-brand-espresso'}`}>
@@ -425,13 +424,12 @@ export default function OrderTrackingPage() {
 
               {/* Step 2: Confirmed */}
               <div className="flex flex-col items-center">
-                <div className={`w-10 h-10 rounded-2xl flex items-center justify-center mb-1.5 transition-all ${
-                  order.status === 'CONFIRMED'
+                <div className={`w-10 h-10 rounded-2xl flex items-center justify-center mb-1.5 transition-all ${order.status === 'CONFIRMED'
                     ? 'bg-brand-plum text-white shadow-xs animate-pulse ring-4 ring-brand-plum/20'
                     : isConfirmed
-                    ? 'bg-brand-blush text-brand-plum'
-                    : 'bg-brand-cream-light text-brand-muted'
-                }`}>
+                      ? 'bg-brand-blush text-brand-plum'
+                      : 'bg-brand-cream-light text-brand-muted'
+                  }`}>
                   <CheckCircle2 className="w-5 h-5" />
                 </div>
                 <span className={`font-semibold ${isConfirmed ? 'text-brand-espresso' : 'text-brand-muted'}`}>
@@ -442,13 +440,12 @@ export default function OrderTrackingPage() {
 
               {/* Step 3: Baking */}
               <div className="flex flex-col items-center">
-                <div className={`w-10 h-10 rounded-2xl flex items-center justify-center mb-1.5 transition-all ${
-                  ['PREPARING', 'READY'].includes(order.status)
+                <div className={`w-10 h-10 rounded-2xl flex items-center justify-center mb-1.5 transition-all ${['PREPARING', 'READY'].includes(order.status)
                     ? 'bg-brand-plum text-white shadow-xs animate-pulse ring-4 ring-brand-plum/20'
                     : isBaking
-                    ? 'bg-brand-blush text-brand-plum'
-                    : 'bg-brand-cream-light text-brand-muted'
-                }`}>
+                      ? 'bg-brand-blush text-brand-plum'
+                      : 'bg-brand-cream-light text-brand-muted'
+                  }`}>
                   <Package className="w-5 h-5" />
                 </div>
                 <span className={`font-semibold ${isBaking ? 'text-brand-espresso' : 'text-brand-muted'}`}>
@@ -459,13 +456,12 @@ export default function OrderTrackingPage() {
 
               {/* Step 4: Delivered */}
               <div className="flex flex-col items-center">
-                <div className={`w-10 h-10 rounded-2xl flex items-center justify-center mb-1.5 transition-all ${
-                  order.status === 'OUT_FOR_DELIVERY'
+                <div className={`w-10 h-10 rounded-2xl flex items-center justify-center mb-1.5 transition-all ${order.status === 'OUT_FOR_DELIVERY'
                     ? 'bg-brand-plum text-white shadow-xs animate-pulse ring-4 ring-brand-plum/20'
                     : isDelivered
-                    ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'bg-brand-cream-light text-brand-muted'
-                }`}>
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : 'bg-brand-cream-light text-brand-muted'
+                  }`}>
                   <Truck className="w-5 h-5" />
                 </div>
                 <span className={`font-semibold ${isDelivered ? 'text-emerald-700' : 'text-brand-muted'}`}>
@@ -601,8 +597,8 @@ export default function OrderTrackingPage() {
                   {order.fulfillmentMethod === 'SELF_PICKUP'
                     ? 'FREE (₹0 - Pickup)'
                     : Number(order.deliveryCharge) === 0
-                    ? 'FREE (₹0)'
-                    : `+₹${order.deliveryCharge}`}
+                      ? 'FREE (₹0)'
+                      : `+₹${order.deliveryCharge}`}
                 </span>
               </div>
 

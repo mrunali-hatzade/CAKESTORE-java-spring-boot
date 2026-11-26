@@ -15,8 +15,7 @@ public class GuestOrderRequest {
     @NotBlank(message = "Customer name is required")
     private String customerName;
 
-    @NotBlank(message = "Customer email is required")
-    @Email(message = "Invalid email format")
+    // Customer email is optional during checkout
     private String customerEmail;
 
     @NotBlank(message = "Customer phone is required")

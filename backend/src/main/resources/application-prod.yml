@@ -40,6 +40,8 @@ jwt:
   expiration: 86400000
 
 app:
+  sms:
+    log-payloads: false
   storage:
     provider: ${APP_STORAGE_PROVIDER:azure_blob}
   cors:
@@ -77,3 +79,8 @@ management:
     health:
       show-details: never
 
+
+mail:
+  from-address: ${MAIL_FROM_ADDRESS:}
+  resend:
+    api-key: ${RESEND_API_KEY:}

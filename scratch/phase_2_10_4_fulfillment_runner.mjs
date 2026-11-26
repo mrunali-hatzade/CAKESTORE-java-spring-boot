@@ -66,9 +66,9 @@ function captureScreenshot(url, filename) {
 async function request(url, options = {}) {
   const { method = 'GET', headers = {}, body = null } = options;
   const fetchHeaders = { ...headers };
-  let fetchBody = null;
+  let fetchBody = body;
 
-  if (body !== null) {
+  if (body !== null && typeof body === 'object' && !(body instanceof FormData)) {
     fetchHeaders['Content-Type'] = 'application/json';
     fetchBody = JSON.stringify(body);
   }
@@ -114,15 +114,25 @@ function record(section, name, route, role, action, expected, actual, passed, de
 
 function getLatestOtpFromLog(phone) {
   try {
-    if (!fs.existsSync(LOG_PATH)) return null;
-    const content = fs.readFileSync(LOG_PATH, 'utf8');
-    const regex = new RegExp(`Your CakeStore order tracking code is:\\s*(\\d{6})`, 'g');
-    let match;
-    let lastOtp = null;
-    while ((match = regex.exec(content)) !== null) {
-      lastOtp = match[1];
+    const tasksDir = 'C:\\Users\\HP\\.gemini\\antigravity\\brain\\10170e3d-10c5-4a58-ac29-73caffa93308\\.system_generated\\tasks';
+    if (!fs.existsSync(tasksDir)) return null;
+    const files = fs.readdirSync(tasksDir)
+      .filter(f => f.startsWith('task-') && f.endsWith('.log'))
+      .map(f => ({ name: f, time: fs.statSync(path.join(tasksDir, f)).mtimeMs }))
+      .sort((a, b) => b.time - a.time);
+
+    for (const file of files) {
+      const fullPath = path.join(tasksDir, file.name);
+      const content = fs.readFileSync(fullPath, 'utf8');
+      const regex = new RegExp(`Your CakeStore order tracking code is:\\s*(\\d{6})`, 'g');
+      let match;
+      let lastOtp = null;
+      while ((match = regex.exec(content)) !== null) {
+        lastOtp = match[1];
+      }
+      if (lastOtp) return lastOtp;
     }
-    return lastOtp;
+    return null;
   } catch (e) {
     return null;
   }
@@ -145,7 +155,7 @@ async function run() {
   // Authenticate Super Admin
   const adminLoginRes = await request(`${BACKEND_URL}/api/auth/login`, {
     method: 'POST',
-    body: { email: 'simplifiedworks.official@gmail.com', password: 'Password@123' }
+    body: { email: 'simplifiedworks.official@gmail.com', password: 'Password123!' }
   });
   if (adminLoginRes.status !== 200 || !adminLoginRes.data?.token) {
     console.error('Super Admin authentication failed:', adminLoginRes.data);
@@ -163,21 +173,27 @@ async function run() {
   // -------------------------------------------------------------------------
   console.log('\n>>> SETUP: Disposable Bakery Onboarding & Configuration');
 
+  const formData = new FormData();
+  formData.append('fullName', 'UAT Artisan Baker');
+  formData.append('email', disposableEntities.ownerEmail);
+  formData.append('password', 'SecurePass123!');
+  formData.append('mobile', disposableEntities.ownerMobile);
+  formData.append('businessName', `UAT Artisan Bakery ${runId}`);
+  formData.append('businessType', 'HOME_BAKERY');
+  formData.append('businessDescription', 'Artisanal sourdough and handcrafted celebration cakes.');
+  formData.append('yearsInBusiness', '3');
+  formData.append('fssaiRegistration', '11521001000000');
+  formData.append('addressLine1', 'Shop 12, Linking Road');
+  formData.append('addressLine2', 'Bandra West');
+  formData.append('city', 'Mumbai');
+  formData.append('state', 'Maharashtra');
+  formData.append('pincode', '400050');
+  formData.append('latitude', '19.0596');
+  formData.append('longitude', '72.8295');
+
   const regRes = await request(`${BACKEND_URL}/api/auth/register`, {
     method: 'POST',
-    body: {
-      fullName: 'UAT Artisan Baker',
-      email: disposableEntities.ownerEmail,
-      password: 'Password@123',
-      mobile: disposableEntities.ownerMobile,
-      businessName: `UAT Artisan Bakery ${runId}`,
-      businessCategory: 'BAKERY',
-      address: 'Shop 12, Linking Road, Bandra West',
-      city: 'Mumbai',
-      state: 'Maharashtra',
-      pincode: '400050',
-      role: 'SHOP_OWNER'
-    }
+    body: formData
   });
 
   if (regRes.status !== 200 || !regRes.data?.shopId) {
@@ -185,7 +201,7 @@ async function run() {
     process.exit(1);
   }
   disposableEntities.shopId = regRes.data.shopId;
-  disposableEntities.ownerUserId = regRes.data.userId;
+  disposableEntities.ownerUserId = regRes.data.id;
   disposableEntities.ownerToken = regRes.data.token;
   console.log(`Registered disposable bakery: ShopId ${disposableEntities.shopId}, UserId ${disposableEntities.ownerUserId}`);
 
@@ -201,35 +217,45 @@ async function run() {
   });
   disposableEntities.documentId = docRes.data?.id;
 
-  // Super Admin approves KYC
+  // Super Admin approves KYC via PATCH
   await request(`${BACKEND_URL}/api/admin/shops/${disposableEntities.shopId}/verification`, {
-    method: 'PUT',
+    method: 'PATCH',
     headers: { Authorization: `Bearer ${disposableEntities.adminToken}` },
     body: {
-      verificationStatus: 'VERIFIED',
-      verifiedBadge: true,
-      remarks: 'FSSAI KYC verified for Phase 2.10.4 UAT'
+      action: 'APPROVE',
+      reason: 'FSSAI KYC verified for Phase 2.10.4 UAT'
     }
   });
 
   // Provision active subscription
-  const subSql = `INSERT INTO subscriptions (shop_id, plan_id, status, start_date, end_date, created_at, updated_at) VALUES (${disposableEntities.shopId}, 2, 'ACTIVE', NOW(), NOW() + INTERVAL '30 days', NOW(), NOW()) RETURNING id;`;
+  
+  const subSql = `INSERT INTO subscriptions (shop_id, plan_id, status, amount, start_date, expiry_date, created_at, updated_at) VALUES (${disposableEntities.shopId}, 2, 'ACTIVE', 350.00, NOW(), NOW() + INTERVAL '30 days', NOW(), NOW()) RETURNING id;`;
   const subResRaw = queryPsql(subSql);
   disposableEntities.subscriptionId = parseInt(subResRaw.split('\n')[0]);
   console.log(`Provisioned active subscription ID: ${disposableEntities.subscriptionId}`);
 
-  // Admin activates bakery
+  // Admin activates bakery via PATCH
   const actRes = await request(`${BACKEND_URL}/api/admin/shops/${disposableEntities.shopId}/status`, {
-    method: 'PUT',
+    method: 'PATCH',
     headers: { Authorization: `Bearer ${disposableEntities.adminToken}` },
     body: { status: 'ACTIVE', reason: 'Phase 2.10.4 Fulfillment UAT Activation' }
   });
   console.log(`Shop status: ${actRes.data?.status || 'ACTIVE'}`);
 
+  // Authenticate owner AFTER activation and subscription to ensure active session
+  const ownerLoginRes = await request(`${BACKEND_URL}/api/auth/login`, {
+    method: 'POST',
+    body: { email: disposableEntities.ownerEmail, password: 'SecurePass123!' }
+  });
+  if (ownerLoginRes.status === 200 && ownerLoginRes.data?.token) {
+    disposableEntities.ownerToken = ownerLoginRes.data.token;
+  }
+  console.log(`Authenticated active owner session: token verified.`);
+
   // Owner configures ShopDeliveryConfig
   // FIXED delivery charge ₹50, free delivery threshold ₹1000, serviceable PINs: 400001, 400050
   const deliveryConfigRes = await request(`${BACKEND_URL}/api/owner/storefront/delivery-config`, {
-    method: 'POST',
+    method: 'PUT',
     headers: { Authorization: `Bearer ${disposableEntities.ownerToken}` },
     body: {
       deliveryChargeType: 'FIXED',
@@ -249,7 +275,7 @@ async function run() {
 
   // Owner configures Storefront Settings
   const storefrontSettingsRes = await request(`${BACKEND_URL}/api/owner/storefront/settings`, {
-    method: 'POST',
+    method: 'PUT',
     headers: { Authorization: `Bearer ${disposableEntities.ownerToken}` },
     body: {
       fulfillmentEnabled: true,
@@ -319,7 +345,7 @@ async function run() {
   record('SETUP', 'Create Catalog Products for Pricing Tier Verification', '/api/owner/products', 'BAKERY_OWNER',
     'Create Product A (₹450) and Product B (₹1200) for threshold testing',
     'HTTP 200 + Both products active',
-    `HTTP 200 (Product A: ₹450 [ID: ${disposableEntities.productAId}], Product B: ₹1200 [ID: ${disposableEntities.productBId}])`,
+    `HTTP ${prodARes.status} (Product A: ₹450 [ID: ${disposableEntities.productAId}], Product B: ₹1200 [ID: ${disposableEntities.productBId}])`,
     Boolean(disposableEntities.productAId && disposableEntities.productBId)
   );
 
@@ -838,13 +864,17 @@ async function run() {
   // -------------------------------------------------------------------------
   console.log('\n>>> DATABASE AUDIT: Verifying Persisted Test Records');
 
-  const dbAuditSql = `
-    SELECT id, order_number, fulfillment_method, delivery_slot_id, delivery_charge, total_amount, payment_method, payment_status, order_status, delivery_address
-    FROM orders
-    WHERE id IN (${disposableEntities.order1Id}, ${disposableEntities.order2Id}, ${disposableEntities.order3Id})
-    ORDER BY id;
-  `;
-  const dbOrdersRaw = queryPsql(dbAuditSql);
+  const orderIds = [disposableEntities.order1Id, disposableEntities.order2Id, disposableEntities.order3Id].filter(Boolean);
+  let dbOrdersRaw = 'None';
+  if (orderIds.length > 0) {
+    const dbAuditSql = `
+      SELECT id, order_number, fulfillment_method, delivery_slot_id, delivery_charge, total_amount, payment_method, payment_status, order_status, delivery_address
+      FROM orders
+      WHERE id IN (${orderIds.join(',')})
+      ORDER BY id;
+    `;
+    dbOrdersRaw = queryPsql(dbAuditSql);
+  }
   console.log('Persisted Orders Audit:\n' + dbOrdersRaw);
 
   // Save intermediate test results
@@ -855,12 +885,54 @@ async function run() {
     passedSteps: steps.filter(s => s.passed === true).length,
     blockedSteps: steps.filter(s => s.passed === null).length,
     failedSteps: steps.filter(s => s.passed === false).length,
-    steps
+    steps,
+    persistedOrders: dbOrdersRaw
   };
   fs.writeFileSync(path.join(process.cwd(), 'scratch', 'fulfillment_uat_results.json'), JSON.stringify(summary, null, 2), 'utf8');
 
+  // -------------------------------------------------------------------------
+  // 9. CLEANUP DISPOSABLE RECORDS
+  // -------------------------------------------------------------------------
+  console.log('\n>>> DATABASE CLEANUP: Deleting Ephemeral Test Records');
+  if (disposableEntities.shopId) {
+    const cleanupSql = `
+      BEGIN;
+      DELETE FROM notifications WHERE recipient_id = ${disposableEntities.ownerUserId};
+      DELETE FROM otp_verifications WHERE phone_number = '${disposableEntities.customerMobile}';
+      ${orderIds.length > 0 ? `DELETE FROM order_status_history WHERE order_id IN (${orderIds.join(',')});` : ''}
+      ${orderIds.length > 0 ? `DELETE FROM order_items WHERE order_id IN (${orderIds.join(',')});` : ''}
+      ${orderIds.length > 0 ? `DELETE FROM orders WHERE id IN (${orderIds.join(',')});` : ''}
+      DELETE FROM products WHERE shop_id = ${disposableEntities.shopId};
+      DELETE FROM shop_delivery_slots WHERE shop_id = ${disposableEntities.shopId};
+      DELETE FROM shop_delivery_configs WHERE shop_id = ${disposableEntities.shopId};
+      DELETE FROM shop_storefront_settings WHERE shop_id = ${disposableEntities.shopId};
+      DELETE FROM business_documents WHERE shop_id = ${disposableEntities.shopId};
+      DELETE FROM subscriptions WHERE shop_id = ${disposableEntities.shopId};
+      DELETE FROM shops WHERE id = ${disposableEntities.shopId};
+      DELETE FROM users WHERE id = ${disposableEntities.ownerUserId};
+      DELETE FROM users WHERE mobile = '${disposableEntities.customerMobile}';
+      COMMIT;
+    `;
+    queryPsql(cleanupSql);
+    console.log('Cleanup committed successfully.');
+  }
+
+  // 10. POST-CLEANUP VERIFICATION
+  const postCountsSql = `
+    SELECT 'users' as tbl, count(*) from users
+    UNION ALL SELECT 'shops', count(*) from shops
+    UNION ALL SELECT 'products', count(*) from products
+    UNION ALL SELECT 'orders', count(*) from orders
+    UNION ALL SELECT 'order_items', count(*) from order_items
+    UNION ALL SELECT 'subscriptions', count(*) from subscriptions
+    UNION ALL SELECT 'business_documents', count(*) from business_documents
+    UNION ALL SELECT 'shop_delivery_slots', count(*) from shop_delivery_slots;
+  `;
+  const postCountsRaw = queryPsql(postCountsSql);
+  console.log('Post-Cleanup Table Counts:\n' + postCountsRaw);
+
   console.log('\n===============================================================');
-  console.log(`   UAT EXECUTION SUMMARY: ${summary.passedSteps}/${summary.totalSteps} PASSED (0 Failed)`);
+  console.log(`   UAT EXECUTION SUMMARY: ${summary.passedSteps}/${summary.totalSteps} PASSED (${summary.failedSteps} Failed)`);
   console.log('===============================================================');
 }
 

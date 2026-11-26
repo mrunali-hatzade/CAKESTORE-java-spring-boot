@@ -36,15 +36,15 @@ export const Navbar: React.FC = () => {
 
   return (
     <>
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-brand-border/60">
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-brand-border/60 shadow-subtle transition-shadow duration-300">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
           {/* Brand Logo */}
-          <Link href="/" className="flex items-center gap-2.5 shrink-0">
-            <div className="w-10 h-10 rounded-2xl bg-brand-plum text-white flex items-center justify-center shadow-soft">
-              <Cake className="w-5 h-5" />
+          <Link href="/" className="flex items-center gap-2.5 shrink-0 group">
+            <div className="w-10 h-10 rounded-2xl bg-brand-plum text-white flex items-center justify-center shadow-soft group-hover:scale-105 group-hover:shadow-elevated transition-all duration-300">
+              <Cake className="w-5 h-5 group-hover:rotate-12 transition-transform duration-300" />
             </div>
             <div>
-              <span className="font-serif text-xl font-bold tracking-tight text-brand-espresso block leading-none">
+              <span className="font-serif text-xl font-bold tracking-tight text-brand-espresso block leading-none group-hover:text-brand-plum transition-colors">
                 CakeStore
               </span>
               <span className="text-[10px] tracking-wider uppercase text-brand-muted font-medium">
@@ -54,7 +54,7 @@ export const Navbar: React.FC = () => {
           </Link>
 
           {/* Desktop Navigation */}
-          <nav className="hidden lg:flex items-center gap-0.5">
+          <nav className="hidden lg:flex items-center gap-1">
             {navLinks.map((item) => {
               const isActive =
                 item.href === '/'
@@ -64,15 +64,15 @@ export const Navbar: React.FC = () => {
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`relative px-3 py-2 text-sm font-medium transition-colors rounded-lg ${
+                  className={`relative px-3.5 py-2 text-sm font-medium transition-all duration-200 rounded-xl ${
                     isActive
-                      ? 'text-brand-plum font-semibold'
-                      : 'text-brand-espresso/75 hover:text-brand-plum hover:bg-brand-blush/40'
+                      ? 'text-brand-plum font-semibold bg-brand-blush/60 shadow-2xs'
+                      : 'text-brand-espresso/75 hover:text-brand-plum hover:bg-brand-blush/40 hover:-translate-y-0.5'
                   }`}
                 >
                   {item.label}
                   {isActive && (
-                    <span className="absolute bottom-0 left-3 right-3 h-[2.5px] bg-brand-plum rounded-full" />
+                    <span className="absolute bottom-1 left-3.5 right-3.5 h-[2px] bg-brand-plum rounded-full" />
                   )}
                 </Link>
               );

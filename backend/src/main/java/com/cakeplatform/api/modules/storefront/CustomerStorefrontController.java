@@ -41,6 +41,11 @@ public class CustomerStorefrontController {
         return ResponseEntity.ok(storefrontService.getPopularCities(limit));
     }
 
+    @GetMapping("/stats")
+    public ResponseEntity<com.cakeplatform.api.modules.storefront.dto.StorefrontStatsDTO> getStorefrontStats() {
+        return ResponseEntity.ok(storefrontService.getStorefrontStats());
+    }
+
     @GetMapping("/{shopId}/categories")
     public ResponseEntity<List<com.cakeplatform.api.modules.product.dto.CategoryResponse>> getShopCategories(@PathVariable Long shopId) {
         return ResponseEntity.ok(storefrontService.getShopCategories(shopId));

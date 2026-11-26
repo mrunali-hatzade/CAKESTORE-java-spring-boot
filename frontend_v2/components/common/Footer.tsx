@@ -66,16 +66,16 @@ export const Footer: React.FC = () => {
             </h4>
             <ul className="space-y-2 text-xs text-brand-muted">
               <li>
-                <Link href="/explore" className="hover:text-brand-plum transition-colors">All Indian Bakeries</Link>
+                <Link href="/explore" className="hover:text-brand-plum hover:translate-x-1 inline-block transition-all duration-200">All Indian Bakeries</Link>
               </li>
               <li>
-                <Link href="/explore?businessType=HOME_BAKERY" className="hover:text-brand-plum transition-colors">Artisan Home Bakers</Link>
+                <Link href="/explore?businessType=HOME_BAKERY" className="hover:text-brand-plum hover:translate-x-1 inline-block transition-all duration-200">Artisan Home Bakers</Link>
               </li>
               <li>
-                <Link href="/explore?businessType=CAKE_STUDIO" className="hover:text-brand-plum transition-colors">Custom Cake Studios</Link>
+                <Link href="/explore?businessType=CAKE_STUDIO" className="hover:text-brand-plum hover:translate-x-1 inline-block transition-all duration-200">Custom Cake Studios</Link>
               </li>
               <li>
-                <Link href="/how-it-works" className="hover:text-brand-plum transition-colors">How Ordering Works</Link>
+                <Link href="/how-it-works" className="hover:text-brand-plum hover:translate-x-1 inline-block transition-all duration-200">How Ordering Works</Link>
               </li>
             </ul>
           </div>
@@ -87,16 +87,16 @@ export const Footer: React.FC = () => {
             </h4>
             <ul className="space-y-2 text-xs text-brand-muted">
               <li>
-                <Link href="/for-owners" className="hover:text-brand-plum transition-colors">Why CakeStore?</Link>
+                <Link href="/for-owners" className="hover:text-brand-plum hover:translate-x-1 inline-block transition-all duration-200">Why CakeStore?</Link>
               </li>
               <li>
-                <Link href="/pricing" className="hover:text-brand-plum transition-colors">Simple Pricing & 0% Fees</Link>
+                <Link href="/pricing" className="hover:text-brand-plum hover:translate-x-1 inline-block transition-all duration-200">Simple Pricing & 0% Fees</Link>
               </li>
               <li>
-                <Link href="/onboarding" className="hover:text-brand-plum transition-colors">Register Your Bakery</Link>
+                <Link href="/onboarding" className="hover:text-brand-plum hover:translate-x-1 inline-block transition-all duration-200">Register Your Bakery</Link>
               </li>
               <li>
-                <Link href="/login" className="hover:text-brand-plum transition-colors">Owner Portal Sign In</Link>
+                <Link href="/login" className="hover:text-brand-plum hover:translate-x-1 inline-block transition-all duration-200">Owner Portal Sign In</Link>
               </li>
             </ul>
           </div>

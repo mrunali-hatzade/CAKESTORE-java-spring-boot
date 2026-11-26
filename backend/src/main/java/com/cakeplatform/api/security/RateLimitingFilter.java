@@ -6,6 +6,8 @@ import io.github.bucket4j.Refill;
 import jakarta.servlet.*;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -15,7 +17,22 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+/**
+ * Proxy-aware, Token-Bucket Rate Limiting Filter.
+ * <p>
+ * Registered with {@link Order} set to {@code HIGHEST_PRECEDENCE + 10} to ensure execution
+ * immediately after Spring's {@code ForwardedHeaderFilter} (which runs at {@code HIGHEST_PRECEDENCE})
+ * and before Spring Security filter chains (which run at order -100).
+ * <p>
+ * Client IP Resolution Strategy:
+ * Relies on Spring's {@code ForwardedHeaderFilter} (enabled via {@code server.forward-headers-strategy: framework})
+ * to securely parse, validate, and unwrap {@code X-Forwarded-For} / {@code Forwarded} headers from trusted upstream
+ * reverse proxies (Azure Container Apps Envoy, Application Gateway, Cloudflare, NGINX).
+ * The rate limiter consumes the resolved client address via {@link HttpServletRequest#getRemoteAddr()},
+ * with port stripping and length normalization to prevent bucket proliferation.
+ */
 @Component
+@Order(Ordered.HIGHEST_PRECEDENCE + 10)
 public class RateLimitingFilter implements Filter {
 
     // Tier 1: Auth endpoints (10 requests per minute per IP)
@@ -33,8 +50,49 @@ public class RateLimitingFilter implements Filter {
         return Bucket.builder().addLimit(limit).build();
     }
 
-    private String getClientIp(HttpServletRequest request) {
-        return request.getRemoteAddr();
+    /**
+     * Resolves the client IP key for rate limiting.
+     * When Spring's ForwardedHeaderFilter is active, request.getRemoteAddr() returns
+     * the validated client IP extracted from trusted forwarded headers.
+     */
+    public String getClientIp(HttpServletRequest request) {
+        String remoteAddr = request.getRemoteAddr();
+        if (remoteAddr == null || remoteAddr.isBlank()) {
+            return "unknown";
+        }
+        return sanitizeIpKey(stripPort(remoteAddr));
+    }
+
+    /**
+     * Strips optional port suffix from IPv4 (e.g. 1.2.3.4:5678) or bracketed IPv6 (e.g. [2001:db8::1]:8080).
+     */
+    public static String stripPort(String ip) {
+        if (ip == null) return null;
+        String trimmed = ip.trim();
+        // IPv4 with port: 192.168.1.1:8080
+        if (trimmed.contains(".") && trimmed.contains(":") && !trimmed.contains("::")) {
+            return trimmed.split(":")[0].trim();
+        }
+        // Bracketed IPv6 with port: [2001:db8::1]:8080
+        if (trimmed.startsWith("[") && trimmed.contains("]")) {
+            int closeIdx = trimmed.indexOf("]");
+            return trimmed.substring(1, closeIdx).trim();
+        }
+        return trimmed;
+    }
+
+    /**
+     * Normalizes and bounds the IP string to prevent memory exhaustion in ConcurrentHashMap.
+     */
+    public static String sanitizeIpKey(String ip) {
+        if (ip == null || ip.isBlank()) {
+            return "unknown";
+        }
+        String clean = ip.trim().toLowerCase();
+        if (clean.length() > 64) {
+            return clean.substring(0, 64);
+        }
+        return clean;
     }
 
     @Override
@@ -50,7 +108,7 @@ public class RateLimitingFilter implements Filter {
             return;
         }
 
-        // 2. Auth Endpoints: Strict 10 req/min
+        // 2. Auth Endpoints: Strict 10 req/min (includes customer guest OTP request & verification)
         if (uri.startsWith("/api/auth/") || (uri.startsWith("/api/customer/storefront/tracking/") && !uri.contains("/orders"))) {
             String ip = getClientIp(httpRequest);
             Bucket bucket = authBuckets.computeIfAbsent(ip, k -> createBucket(10, Duration.ofMinutes(1)));

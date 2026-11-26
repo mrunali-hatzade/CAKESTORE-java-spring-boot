@@ -51,12 +51,12 @@ export const HowItWorks: React.FC = () => {
             return (
               <div
                 key={step.number}
-                className="relative bg-white rounded-3xl p-6 sm:p-8 border border-brand-border/80 shadow-soft hover:shadow-elevated hover:border-brand-plum/30 transition-all duration-300 flex flex-col justify-between group"
+                className="relative bg-white rounded-3xl p-6 sm:p-8 border border-brand-border/80 shadow-soft hover:shadow-elevated hover:border-brand-plum/30 transition-all duration-300 hover:-translate-y-2 flex flex-col justify-between group"
               >
                 <div>
                   {/* Step Top row: Icon + Number */}
                   <div className="flex items-center justify-between mb-6">
-                    <div className="w-14 h-14 rounded-2xl bg-brand-blush text-brand-plum flex items-center justify-center group-hover:bg-brand-plum group-hover:text-white transition-colors duration-300 shadow-xs">
+                    <div className="w-14 h-14 rounded-2xl bg-brand-blush text-brand-plum flex items-center justify-center group-hover:bg-brand-plum group-hover:text-white group-hover:scale-110 group-hover:rotate-3 transition-all duration-300 shadow-xs">
                       <Icon className="w-7 h-7" />
                     </div>
                     <span className="font-serif font-extrabold text-3xl sm:text-4xl text-brand-border group-hover:text-brand-plum/20 transition-colors">

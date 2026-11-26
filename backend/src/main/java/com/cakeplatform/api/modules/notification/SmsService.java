@@ -23,7 +23,7 @@ public class SmsService {
     private String fromPhoneNumber;
 
     @Value("${app.sms.log-payloads:false}")
-    private boolean logPayloads;
+    private boolean logPayloads = false;
 
     private boolean isConfigured = false;
 
@@ -31,24 +31,46 @@ public class SmsService {
         return isConfigured;
     }
 
+    public boolean isLogPayloads() {
+        return logPayloads;
+    }
+
+    public void setLogPayloads(boolean logPayloads) {
+        this.logPayloads = logPayloads;
+    }
+
     @PostConstruct
     public void init() {
         if (accountSid != null && authToken != null && fromPhoneNumber != null && !accountSid.isBlank()) {
-            Twilio.init(accountSid, authToken);
-            isConfigured = true;
-            log.info("Twilio SMS Service successfully configured.");
+            try {
+                Twilio.init(accountSid, authToken);
+                isConfigured = true;
+                log.info("[SMS_PROVIDER] Twilio SMS Service successfully configured and initialized.");
+            } catch (Exception e) {
+                isConfigured = false;
+                log.error("[SMS_PROVIDER] Failed to initialize Twilio SMS provider: {}", sanitizeErrorMessage(e.getMessage()));
+            }
         } else {
-            log.warn("Twilio SMS credentials are not fully configured. SMS will NOT be sent. Please configure twilio.account-sid, twilio.auth-token, and twilio.phone-number in application.yml.");
+            isConfigured = false;
+            log.warn("[SMS_PROVIDER] Twilio SMS credentials are not configured. Operating in mock fallback mode.");
         }
     }
 
     @Async
     public void sendSms(String toPhoneNumber, String messageBody) {
+        String maskedPhone = maskPhoneNumber(toPhoneNumber);
+        int bodyLength = (messageBody != null) ? messageBody.length() : 0;
+
         if (!isConfigured) {
             if (logPayloads) {
-                log.warn("Mock SMS (Local Dev): To {}, Message: {}", toPhoneNumber, messageBody);
+                // In local dev with log-payloads enabled: log sanitized message metadata only.
+                // NEVER log raw OTP codes or complete message bodies.
+                String messageType = classifyMessageType(messageBody);
+                log.info("[MOCK_SMS] Simulated delivery to {}: Length={} chars, Type={}",
+                        maskedPhone, bodyLength, messageType);
             } else {
-                log.warn("Mock SMS: Cannot send to {} because Twilio is not configured. Message would have been: [Hidden for Security]", toPhoneNumber);
+                log.info("[MOCK_SMS] Simulated delivery to {}: Twilio unconfigured. Payload logging disabled.",
+                        maskedPhone);
             }
             return;
         }
@@ -59,9 +81,57 @@ public class SmsService {
                     new PhoneNumber(fromPhoneNumber),
                     messageBody
             ).create();
-            log.info("Sent SMS to {}. SID: {}", toPhoneNumber, message.getSid());
+            log.info("[SMS_DELIVERY] Successfully sent SMS to {}. SID: {}", maskedPhone, message.getSid());
         } catch (Exception e) {
-            log.error("Failed to send SMS to {}: {}", toPhoneNumber, e.getMessage());
+            log.error("[SMS_DELIVERY] Failed to send SMS to {}: {}", maskedPhone, sanitizeErrorMessage(e.getMessage()));
         }
+    }
+
+    /**
+     * Masks customer phone number to protect customer privacy and PII in application logs.
+     * Example: "+919876543210" -> "+91****10", "9876543210" -> "987****10".
+     */
+    public static String maskPhoneNumber(String phone) {
+        if (phone == null || phone.isBlank()) {
+            return "[EMPTY]";
+        }
+        String trimmed = phone.trim();
+        if (trimmed.length() <= 4) {
+            return "****";
+        }
+        int visiblePrefix = Math.min(3, trimmed.length() - 2);
+        int visibleSuffix = Math.min(2, trimmed.length() - visiblePrefix);
+        return trimmed.substring(0, visiblePrefix) + "****" + trimmed.substring(trimmed.length() - visibleSuffix);
+    }
+
+    /**
+     * Classifies the SMS message purpose without exposing message text, OTP codes, or customer data.
+     */
+    public static String classifyMessageType(String message) {
+        if (message == null || message.isBlank()) {
+            return "EMPTY";
+        }
+        if (message.contains("tracking code") || message.contains("verification code") || message.contains("OTP")) {
+            return "VERIFICATION_OTP";
+        } else if (message.contains("order") && message.contains("received")) {
+            return "ORDER_CONFIRMATION";
+        } else if (message.contains("ready") || message.contains("pickup")) {
+            return "ORDER_READY";
+        }
+        return "GENERAL_NOTIFICATION";
+    }
+
+    /**
+     * Sanitizes exception error messages to prevent potential reflection of OTPs or sensitive credentials.
+     */
+    public static String sanitizeErrorMessage(String errorMessage) {
+        if (errorMessage == null || errorMessage.isBlank()) {
+            return "[No error details]";
+        }
+        // Redact any numbers with 4 to 8 digits (possible OTP codes)
+        String sanitized = errorMessage.replaceAll("\\b\\d{4,8}\\b", "[REDACTED]");
+        // Redact any credential/token fragments
+        sanitized = sanitized.replaceAll("(?i)(key|secret|token|password|auth|sid)[=:\\s]+[^\\s,;]+", "$1=[REDACTED]");
+        return sanitized;
     }
 }

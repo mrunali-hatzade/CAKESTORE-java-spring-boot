@@ -34,23 +34,24 @@ interface BakeryGridProps {
 }
 
 const BakeryCardSkeleton = () => (
-  <Card className="h-full flex flex-col overflow-hidden border border-brand-border/70 bg-white p-0 rounded-3xl animate-pulse shadow-sm">
+  <Card className="h-full flex flex-col overflow-hidden border border-brand-border/70 bg-white p-0 rounded-2xl animate-pulse shadow-sm">
     {/* Image Skeleton */}
-    <div className="aspect-[16/9] w-full bg-brand-cream/80 relative">
-      <div className="absolute top-3 left-3 w-20 h-5 bg-white/70 rounded-full" />
-      <div className="absolute top-3 right-3 w-14 h-5 bg-white/70 rounded-full" />
-      <div className="absolute -bottom-4 left-5 w-13 h-13 rounded-2xl bg-white border-2 border-white shadow-sm" />
-    </div>
+    <div className="h-36 sm:h-40 w-full bg-brand-cream/80 relative" />
     {/* Body Skeleton */}
-    <div className="pt-6 p-5 sm:p-6 flex flex-col flex-1 space-y-3">
-      <div className="h-5 bg-brand-cream/80 rounded-lg w-3/4" />
-      <div className="h-3.5 bg-brand-cream/60 rounded-md w-1/2" />
-      <div className="h-10 bg-brand-cream/40 rounded-xl w-full mt-2" />
-      <div className="mt-4 pt-3 border-t border-brand-border/50 flex justify-between">
-        <div className="h-4 bg-brand-cream/70 rounded-full w-24" />
-        <div className="h-4 bg-brand-cream/70 rounded-full w-16" />
+    <div className="p-3.5 sm:p-4 flex flex-col flex-1 space-y-2.5">
+      <div className="flex items-start gap-2.5">
+        <div className="w-9 h-9 rounded-xl bg-brand-cream/80 shrink-0" />
+        <div className="flex-1 space-y-1.5">
+          <div className="h-3.5 bg-brand-cream/80 rounded-md w-3/4" />
+          <div className="h-2.5 bg-brand-cream/60 rounded-md w-1/2" />
+        </div>
       </div>
-      <div className="h-9 bg-brand-cream/70 rounded-xl w-full mt-3" />
+      <div className="h-6 bg-brand-cream/40 rounded-lg w-full mt-1" />
+      <div className="mt-3 pt-2 border-t border-brand-border/50 flex justify-between">
+        <div className="h-3.5 bg-brand-cream/70 rounded-md w-20" />
+        <div className="h-3.5 bg-brand-cream/70 rounded-md w-14" />
+      </div>
+      <div className="h-8 bg-brand-cream/70 rounded-lg w-full mt-2" />
     </div>
   </Card>
 );
@@ -112,7 +113,7 @@ export const BakeryGrid: React.FC<BakeryGridProps> = ({
   return (
     <section ref={sectionRef} id="bakery-grid" className="py-10 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto w-full">
       {/* Header and Controls */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8 animate-fade-in-up">
         <div>
           <div className="flex items-center gap-2 mb-1">
             <span className="w-2.5 h-2.5 rounded-full bg-brand-burgundy inline-block" />
@@ -297,10 +298,10 @@ export const BakeryGrid: React.FC<BakeryGridProps> = ({
           <Link
             href={viewAllHref}
             id="bottom-view-all-bakeries"
-            className="inline-flex items-center justify-center gap-2 px-8 py-3.5 rounded-2xl bg-brand-plum text-white font-semibold text-sm shadow-soft hover:bg-brand-plum-hover transition-all duration-200 group"
+            className="inline-flex items-center justify-center gap-2 px-8 py-3.5 rounded-2xl bg-brand-plum text-white font-semibold text-sm shadow-soft hover:shadow-elevated hover:bg-brand-plum-hover hover:-translate-y-0.5 transition-all duration-200 active:scale-95 group"
           >
             <span>{viewAllLabel || 'View All Bakeries'}</span>
-            <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+            <ArrowRight className="w-4 h-4 group-hover:translate-x-1.5 transition-transform" />
           </Link>
           {totalElements && totalElements > shops.length ? (
             <p className="text-xs text-brand-muted">

@@ -31,6 +31,9 @@ public class StartupValidator implements ApplicationRunner {
     @Value("${mail.resend.api-key:${RESEND_API_KEY:}}")
     private String resendApiKey;
 
+    @Value("${mail.from-address:${MAIL_FROM_ADDRESS:}}")
+    private String mailFromAddress;
+
     @Value("${twilio.account-sid:#{null}}")
     private String twilioAccountSid;
 
@@ -39,6 +42,9 @@ public class StartupValidator implements ApplicationRunner {
 
     @Value("${twilio.phone-number:#{null}}")
     private String twilioPhoneNumber;
+
+    @Value("${app.sms.log-payloads:false}")
+    private boolean smsLogPayloads;
 
     @Value("${app.storage.provider:local}")
     private String storageProvider;
@@ -84,8 +90,21 @@ public class StartupValidator implements ApplicationRunner {
             failed = true;
         }
 
+        if (!StringUtils.hasText(mailFromAddress)) {
+            log.error("CRITICAL: MAIL_FROM_ADDRESS is missing or empty. An explicit production sender address is required.");
+            failed = true;
+        } else if (isResendSandboxAddress(mailFromAddress)) {
+            log.error("CRITICAL: MAIL_FROM_ADDRESS is configured with Resend sandbox domain (resend.dev). A verified custom production domain is required.");
+            failed = true;
+        }
+
         if (!StringUtils.hasText(twilioAccountSid) || !StringUtils.hasText(twilioAuthToken) || !StringUtils.hasText(twilioPhoneNumber)) {
-            log.error("CRITICAL: Twilio credentials (twilio.account-sid, twilio.auth-token, twilio.phone-number) are missing. SMS will silently fail.");
+            log.error("CRITICAL: Twilio credentials (twilio.account-sid, twilio.auth-token, twilio.phone-number) are missing. SMS delivery is unavailable.");
+            failed = true;
+        }
+
+        if (smsLogPayloads) {
+            log.error("CRITICAL: app.sms.log-payloads is enabled in production. SMS payload logging must be disabled.");
             failed = true;
         }
 
@@ -97,11 +116,21 @@ public class StartupValidator implements ApplicationRunner {
         }
 
         if (failed) {
-            log.error("Production environment validation FAILED. The application will not start.");
-            System.exit(1);
+            String errorMessage = "Production environment validation FAILED: Required environment configurations (including Twilio SMS delivery and Resend email sender) are missing, insecure, or invalid.";
+            log.error(errorMessage);
+            throw new IllegalStateException(errorMessage);
         } else {
             log.info("Production environment validation PASSED.");
         }
+    }
+
+    public static boolean isResendSandboxAddress(String address) {
+        if (!StringUtils.hasText(address)) {
+            return false;
+        }
+        String normalized = address.trim().toLowerCase();
+        return normalized.contains("@resend.dev") 
+                || normalized.endsWith("resend.dev");
     }
 
     private boolean isKnownInsecureJwtSecret(String secret) {

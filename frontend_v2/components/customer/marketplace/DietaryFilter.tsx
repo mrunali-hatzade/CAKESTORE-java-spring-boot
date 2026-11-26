@@ -80,10 +80,10 @@ export const DietaryFilter: React.FC<DietaryFilterProps> = ({
             type="button"
             onClick={() => handleToggle(opt.id)}
             aria-pressed={isSelected}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition-all duration-200 cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition-all duration-200 cursor-pointer active:scale-95 hover:-translate-y-0.5 ${
               isSelected
-                ? `${opt.activeColor} scale-102`
-                : 'bg-white text-brand-espresso border-brand-border/80 hover:border-brand-plum hover:bg-brand-cream/40'
+                ? `${opt.activeColor} scale-102 shadow-soft`
+                : 'bg-white text-brand-espresso border-brand-border/80 hover:border-brand-plum hover:bg-brand-cream/40 hover:shadow-2xs'
             }`}
           >
             <span className={isSelected ? 'text-white' : 'text-brand-plum'}>

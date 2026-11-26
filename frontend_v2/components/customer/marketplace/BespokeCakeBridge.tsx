@@ -6,14 +6,14 @@ import { Button } from '@/components/ui/Button';
 export const BespokeCakeBridge: React.FC = () => {
   return (
     <section className="py-12 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto w-full">
-      <div className="relative rounded-3xl bg-gradient-to-br from-brand-blush via-white to-brand-cream border border-brand-border/80 p-8 sm:p-12 shadow-soft overflow-hidden">
+      <div className="relative rounded-3xl bg-gradient-to-br from-brand-blush via-white to-brand-cream border border-brand-border/80 p-8 sm:p-12 shadow-soft hover:shadow-elevated transition-all duration-300 overflow-hidden">
         {/* Background decorative blob */}
-        <div className="absolute top-0 right-0 w-96 h-96 bg-brand-plum/5 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute top-0 right-0 w-96 h-96 bg-brand-plum/5 rounded-full blur-3xl pointer-events-none animate-pulse-subtle" />
 
         <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
           <div className="lg:col-span-7 space-y-4">
             <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white border border-brand-blush-border text-brand-plum text-xs font-semibold shadow-2xs">
-              <Sparkles className="w-3.5 h-3.5" />
+              <Sparkles className="w-3.5 h-3.5 animate-pulse" />
               <span>Bespoke Celebration Studio</span>
             </div>
 
@@ -51,13 +51,13 @@ export const BespokeCakeBridge: React.FC = () => {
 
             <div className="pt-4 flex flex-wrap items-center gap-3">
               <Link href="/explore?businessType=CAKE_STUDIO">
-                <Button size="md" className="gap-2 rounded-xl font-bold shadow-sm">
+                <Button size="md" className="gap-2 rounded-xl font-bold shadow-soft hover:shadow-elevated hover:-translate-y-0.5 active:scale-95 transition-all group">
                   <span>Browse Custom Studios</span>
-                  <ArrowRight className="w-4 h-4" />
+                  <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
                 </Button>
               </Link>
               <Link href="/how-it-works">
-                <Button variant="outline" size="md" className="rounded-xl font-semibold">
+                <Button variant="outline" size="md" className="rounded-xl font-semibold hover:border-brand-plum/40 hover:-translate-y-0.5 transition-all">
                   How Custom Orders Work
                 </Button>
               </Link>
@@ -65,7 +65,7 @@ export const BespokeCakeBridge: React.FC = () => {
           </div>
 
           <div className="lg:col-span-5 flex justify-center">
-            <div className="w-full max-w-sm rounded-2xl bg-white border border-brand-border p-5 shadow-elevated space-y-3">
+            <div className="w-full max-w-sm rounded-2xl bg-white border border-brand-border p-5 shadow-elevated hover:shadow-glow transition-all duration-300 space-y-3">
               <div className="flex items-center justify-between pb-3 border-b border-brand-border/60">
                 <span className="text-xs font-bold text-brand-espresso uppercase tracking-wider">How Bespoke Works</span>
                 <span className="text-[10px] bg-brand-blush text-brand-plum px-2 py-0.5 rounded-full font-bold">3 Easy Steps</span>

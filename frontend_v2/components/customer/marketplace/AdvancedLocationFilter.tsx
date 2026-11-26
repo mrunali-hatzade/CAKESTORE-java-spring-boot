@@ -413,7 +413,7 @@ export const AdvancedLocationFilter: React.FC<AdvancedLocationFilterProps> = ({
   };
 
   return (
-    <div className={`w-full bg-white rounded-2xl border border-brand-border/60 shadow-soft p-5 sm:p-6 mb-8 mt-2 max-w-7xl mx-auto ${className}`}>
+    <div className={`w-full bg-white rounded-2xl border border-brand-border/60 shadow-soft hover:shadow-elevated transition-all duration-300 p-5 sm:p-6 mb-8 mt-2 max-w-7xl mx-auto ${className}`}>
       {/* 503 Readiness Notification Banner */}
       {isUnavailable && (
         <div className="mb-5 p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center justify-between gap-3">

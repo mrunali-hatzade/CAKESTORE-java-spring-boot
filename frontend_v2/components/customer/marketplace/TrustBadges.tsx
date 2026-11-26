@@ -40,11 +40,11 @@ export const TrustBadges: React.FC = () => {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
           {features.map((f, idx) => (
-            <Card key={idx} elevation="soft" hoverEffect className="p-6 bg-brand-cream-light/30">
-              <div className="w-10 h-10 rounded-2xl bg-white flex items-center justify-center mb-4 shadow-sm border border-brand-border/60">
+            <Card key={idx} elevation="soft" hoverEffect className="p-6 bg-brand-cream-light/30 hover:-translate-y-2 transition-all duration-300 group">
+              <div className="w-10 h-10 rounded-2xl bg-white flex items-center justify-center mb-4 shadow-sm border border-brand-border/60 group-hover:scale-110 transition-transform duration-300">
                 {f.icon}
               </div>
-              <h3 className="font-serif font-bold text-base text-brand-espresso">{f.title}</h3>
+              <h3 className="font-serif font-bold text-base text-brand-espresso group-hover:text-brand-plum transition-colors">{f.title}</h3>
               <p className="text-xs text-brand-muted mt-2 leading-relaxed">{f.description}</p>
             </Card>
           ))}

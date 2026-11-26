@@ -5,7 +5,8 @@ import {
   PopularCity, 
   PaginatedShopList, 
   SpringPageResponse, 
-  ShopPaginationMetadata 
+  ShopPaginationMetadata,
+  StorefrontStats 
 } from '@/types/shop';
 import { Product, Category } from '@/types/product';
 import { PaginatedResponse } from '@/types/order';
@@ -147,6 +148,21 @@ export const storefrontApi = {
       return Array.isArray(data) ? data : [];
     } catch (err: any) {
       throw err;
+    }
+  },
+
+  getStorefrontStats: async (): Promise<StorefrontStats> => {
+    try {
+      const data = await apiClient.get<StorefrontStats>('/api/storefront/shops/stats');
+      return {
+        totalRegisteredBakeries: Number(data?.totalRegisteredBakeries) || 0,
+        activeBakeries: Number(data?.activeBakeries) || 0,
+        verifiedBakeries: Number(data?.verifiedBakeries) || 0,
+        totalReviews: Number(data?.totalReviews) || 0,
+      };
+    } catch (err: any) {
+      console.error('[StorefrontAPI] getStorefrontStats error:', err);
+      throw new Error(err.message || 'Failed to load storefront statistics.');
     }
   },
 

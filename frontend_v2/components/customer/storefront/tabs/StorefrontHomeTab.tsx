@@ -244,7 +244,7 @@ export const StorefrontHomeTab: React.FC<StorefrontHomeTabProps> = ({
   const totalFeedbackCount = feedbackList.length;
   const overallAvgRating = totalFeedbackCount > 0
     ? Math.round((feedbackList.reduce((sum, item) => sum + (Number(item.rating) || 5), 0) / totalFeedbackCount) * 10) / 10
-    : (shop.averageRating ?? 5.0);
+    : (shop.averageRating ?? 0);
 
   const starCounts: Record<number, number> = {
     5: feedbackList.filter((f) => Number(f.rating) === 5).length,
@@ -759,6 +759,7 @@ export const StorefrontHomeTab: React.FC<StorefrontHomeTabProps> = ({
           </div>
 
           {/* Average Rating Scorecard (Like Zomato, Google Maps, Swiggy) */}
+          {totalFeedbackCount > 0 && (
           <div className="bg-gradient-to-br from-white via-[#FAF7F2] to-brand-cream/30 rounded-3xl p-6 sm:p-8 border border-brand-border/80 shadow-soft">
             <div className="grid grid-cols-1 md:grid-cols-12 gap-6 sm:gap-8 items-center">
               {/* Column 1: Big Numeric Score & Stars */}
@@ -847,6 +848,7 @@ export const StorefrontHomeTab: React.FC<StorefrontHomeTabProps> = ({
               </div>
             </div>
           </div>
+          )}
 
           {/* Customer's Own Review Banner */}
           {myFeedback && (

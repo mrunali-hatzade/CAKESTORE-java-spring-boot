@@ -7,6 +7,8 @@ import { Cake, Lock, Mail, Phone, ArrowRight, Eye, EyeOff, Sparkles, CheckCircle
 import { useAuth } from '@/lib/auth/AuthContext';
 import { Button } from '@/components/ui/Button';
 import { ErrorState } from '@/components/ui/ErrorState';
+import { storefrontApi } from '@/lib/api/storefront';
+import { StorefrontStats } from '@/types/shop';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -28,6 +30,23 @@ export default function LoginPage() {
         setInfoMessage('Your session has expired or was revoked. Please log in again.');
       }
     }
+  }, []);
+
+  const [stats, setStats] = useState<StorefrontStats | null>(null);
+
+  useEffect(() => {
+    let isMounted = true;
+    storefrontApi
+      .getStorefrontStats()
+      .then((data) => {
+        if (isMounted && data) {
+          setStats(data);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -118,7 +137,11 @@ export default function LoginPage() {
             <ShieldCheck className="w-4 h-4 text-brand-blush" />
             <span>Secure 256-bit encrypted login</span>
           </div>
-          <span>500+ Verified Home Bakers</span>
+          <span>
+            {stats && stats.verifiedBakeries > 0
+              ? `${stats.verifiedBakeries} Verified ${stats.verifiedBakeries === 1 ? 'Home Baker' : 'Home Bakers'}`
+              : 'Independent Home Baker Network'}
+          </span>
         </div>
       </div>
 

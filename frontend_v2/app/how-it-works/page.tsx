@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import React, { useState } from 'react';
 import Link from 'next/link';
@@ -79,7 +79,7 @@ export default function HowItWorksPage() {
     },
     {
       question: 'Can I request eggless or gluten-free cakes?',
-      answer: 'Absolutely. Over 90% of bakeries on CakeStore offer dedicated pure-veg eggless options, and you can filter specifically for Eggless Only right on the explore and storefront pages.',
+      answer: 'Absolutely. Many independent bakeries on CakeStore offer dedicated pure-veg eggless options, and you can filter specifically for Eggless Only right on the explore and storefront pages.',
     },
     {
       question: 'How do bakers receive payment?',
@@ -96,9 +96,9 @@ export default function HowItWorksPage() {
       <Navbar />
 
       <main className="flex-1 max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-12">
-        <div className="text-center max-w-4xl mx-auto mb-12 space-y-4">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-brand-blush border border-brand-blush-border text-brand-plum text-xs font-semibold">
-            <Sparkles className="w-3.5 h-3.5" />
+        <div className="text-center max-w-4xl mx-auto mb-12 space-y-4 animate-fade-in-up">
+          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-brand-blush border border-brand-blush-border text-brand-plum text-xs font-semibold shadow-2xs">
+            <Sparkles className="w-3.5 h-3.5 animate-pulse" />
             <span>Simple, Transparent and Sweet</span>
           </div>
           <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold font-serif text-brand-espresso tracking-tight">
@@ -110,16 +110,16 @@ export default function HowItWorksPage() {
           <div className="mt-8 inline-flex p-1.5 rounded-2xl bg-white border border-brand-border shadow-sm">
             <button
               onClick={() => setActiveTab('customers')}
-              className={`px-6 py-2.5 rounded-xl text-sm font-bold transition-all ${
-                activeTab === 'customers' ? 'bg-brand-plum text-white shadow-sm' : 'text-brand-muted hover:text-brand-espresso'
+              className={`px-6 py-2.5 rounded-xl text-sm font-bold transition-all duration-200 active:scale-95 ${
+                activeTab === 'customers' ? 'bg-brand-plum text-white shadow-soft scale-102' : 'text-brand-muted hover:text-brand-espresso'
               }`}
             >
               For Cake Lovers
             </button>
             <button
               onClick={() => setActiveTab('bakers')}
-              className={`px-6 py-2.5 rounded-xl text-sm font-bold transition-all ${
-                activeTab === 'bakers' ? 'bg-brand-plum text-white shadow-sm' : 'text-brand-muted hover:text-brand-espresso'
+              className={`px-6 py-2.5 rounded-xl text-sm font-bold transition-all duration-200 active:scale-95 ${
+                activeTab === 'bakers' ? 'bg-brand-plum text-white shadow-soft scale-102' : 'text-brand-muted hover:text-brand-espresso'
               }`}
             >
               For Bakery Owners
@@ -131,15 +131,15 @@ export default function HowItWorksPage() {
           {(activeTab === 'customers' ? customerSteps : bakerSteps).map((step, idx) => {
             const Icon = step.icon;
             return (
-              <div key={idx} className="bg-white rounded-3xl p-7 border border-brand-border shadow-sm hover:-translate-y-1 transition-all duration-300 flex flex-col justify-between group">
+              <div key={idx} className="bg-white rounded-3xl p-7 border border-brand-border shadow-soft hover:shadow-elevated hover:border-brand-plum/30 hover:-translate-y-2 transition-all duration-300 flex flex-col justify-between group">
                 <div>
                   <div className="flex items-center justify-between mb-6">
-                    <div className="w-14 h-14 rounded-2xl bg-brand-blush flex items-center justify-center text-brand-plum group-hover:bg-brand-plum group-hover:text-white transition-colors">
+                    <div className="w-14 h-14 rounded-2xl bg-brand-blush flex items-center justify-center text-brand-plum group-hover:bg-brand-plum group-hover:text-white group-hover:scale-110 group-hover:rotate-3 transition-all duration-300 shadow-xs">
                       <Icon className="w-7 h-7" />
                     </div>
-                    <span className="text-3xl font-extrabold font-serif text-brand-plum/20">{step.number}</span>
+                    <span className="text-3xl font-extrabold font-serif text-brand-plum/20 group-hover:text-brand-plum/40 transition-colors">{step.number}</span>
                   </div>
-                  <h3 className="text-lg font-bold font-serif text-brand-espresso mb-2">{step.title}</h3>
+                  <h3 className="text-lg font-bold font-serif text-brand-espresso mb-2 group-hover:text-brand-plum transition-colors">{step.title}</h3>
                   <p className="text-sm text-brand-muted leading-relaxed">{step.description}</p>
                 </div>
                 <div className="mt-6 pt-4 border-t border-brand-border/60 flex items-center gap-1 text-[10px] font-bold text-brand-plum uppercase tracking-wider">
@@ -151,7 +151,7 @@ export default function HowItWorksPage() {
           })}
         </div>
 
-        <div className="bg-gradient-to-r from-brand-blush via-white to-brand-blush/60 rounded-3xl p-8 sm:p-12 border border-brand-border shadow-sm mb-16 flex flex-col sm:flex-row items-center justify-between gap-6">
+        <div className="bg-gradient-to-r from-brand-blush via-white to-brand-blush/60 rounded-3xl p-8 sm:p-12 border border-brand-border shadow-soft hover:shadow-elevated transition-all duration-300 mb-16 flex flex-col sm:flex-row items-center justify-between gap-6">
           <div>
             <h2 className="text-2xl sm:text-3xl font-bold font-serif text-brand-espresso">
               {activeTab === 'customers' ? 'Ready to order your perfect celebration cake?' : 'Ready to launch your online bakery storefront?'}
@@ -162,10 +162,10 @@ export default function HowItWorksPage() {
           </div>
           <Link
             href={activeTab === 'customers' ? '/explore' : '/for-owners'}
-            className="shrink-0 inline-flex items-center justify-center px-8 py-3.5 rounded-2xl bg-brand-plum hover:bg-brand-plum-hover text-white text-sm font-bold shadow-sm transition-all active:scale-95"
+            className="shrink-0 inline-flex items-center justify-center px-8 py-3.5 rounded-2xl bg-brand-plum hover:bg-brand-plum-hover text-white text-sm font-bold shadow-soft hover:shadow-elevated hover:-translate-y-0.5 transition-all duration-200 active:scale-95 group"
           >
             <span>{activeTab === 'customers' ? 'Explore Bakeries' : 'Register Your Bakery'}</span>
-            <ArrowRight className="w-4 h-4 ml-2" />
+            <ArrowRight className="w-4 h-4 ml-2 group-hover:translate-x-1 transition-transform" />
           </Link>
         </div>
 
@@ -180,16 +180,16 @@ export default function HowItWorksPage() {
             {faqs.map((faq, index) => {
               const isOpen = openFaq === index;
               return (
-                <div key={index} className="bg-white rounded-2xl border border-brand-border overflow-hidden shadow-sm">
+                <div key={index} className="bg-white rounded-2xl border border-brand-border overflow-hidden shadow-2xs hover:shadow-soft hover:border-brand-plum/30 transition-all duration-200">
                   <button
                     onClick={() => setOpenFaq(isOpen ? null : index)}
-                    className="w-full px-6 py-4 text-left flex items-center justify-between gap-4 hover:bg-brand-cream-light/50 transition-colors"
+                    className="w-full px-6 py-4 text-left flex items-center justify-between gap-4 hover:bg-brand-cream-light/60 transition-colors"
                   >
                     <span className="font-bold text-sm text-brand-espresso">{faq.question}</span>
-                    <ChevronDown className={`w-4 h-4 text-brand-plum shrink-0 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`} />
+                    <ChevronDown className={`w-4 h-4 text-brand-plum shrink-0 transition-transform duration-300 ${isOpen ? 'rotate-180' : ''}`} />
                   </button>
                   {isOpen && (
-                    <div className="px-6 pb-5 pt-1 text-sm text-brand-muted leading-relaxed border-t border-brand-border/40">
+                    <div className="px-6 pb-5 pt-1 text-sm text-brand-muted leading-relaxed border-t border-brand-border/40 animate-fade-in">
                       {faq.answer}
                     </div>
                   )}

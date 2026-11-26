@@ -189,3 +189,11 @@ export interface SpringPageResponse<T> {
   sort?: unknown;
 }
 
+export interface StorefrontStats {
+  totalRegisteredBakeries: number;
+  activeBakeries: number;
+  verifiedBakeries: number;
+  totalReviews: number;
+}
+
+

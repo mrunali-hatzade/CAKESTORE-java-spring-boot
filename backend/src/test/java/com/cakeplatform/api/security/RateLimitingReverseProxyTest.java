@@ -8,6 +8,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -16,8 +18,7 @@ import org.springframework.web.filter.ForwardedHeaderFilter;
 import java.io.IOException;
 import java.util.concurrent.atomic.AtomicReference;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.*;
 
 public class RateLimitingReverseProxyTest {
 
@@ -33,7 +34,7 @@ public class RateLimitingReverseProxyTest {
     private MockHttpServletResponse executeFilterChain(MockHttpServletRequest request) throws ServletException, IOException {
         MockHttpServletResponse response = new MockHttpServletResponse();
 
-        // Simulate Spring's filter chain: ForwardedHeaderFilter (HIGHEST_PRECEDENCE) -> RateLimitingFilter
+        // Simulate Spring's filter chain: ForwardedHeaderFilter (HIGHEST_PRECEDENCE) -> RateLimitingFilter (HIGHEST_PRECEDENCE + 10)
         FilterChain chain = new FilterChain() {
             @Override
             public void doFilter(ServletRequest req, ServletResponse res) throws IOException, ServletException {
@@ -51,12 +52,9 @@ public class RateLimitingReverseProxyTest {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/auth/login");
         request.setRemoteAddr("192.168.1.50");
 
-        AtomicReference<String> capturedIp = new AtomicReference<>();
-        forwardedHeaderFilter.doFilter(request, new MockHttpServletResponse(), (req, res) -> {
-            capturedIp.set(req.getRemoteAddr());
-        });
-
-        assertEquals("192.168.1.50", capturedIp.get(), "Direct connection must use socket remote address");
+        MockHttpServletResponse res = executeFilterChain(request);
+        assertEquals(200, res.getStatus());
+        assertEquals("192.168.1.50", rateLimitingFilter.getClientIp(request));
     }
 
     @Test
@@ -68,7 +66,7 @@ public class RateLimitingReverseProxyTest {
 
         AtomicReference<String> capturedIp = new AtomicReference<>();
         forwardedHeaderFilter.doFilter(request, new MockHttpServletResponse(), (req, res) -> {
-            capturedIp.set(req.getRemoteAddr());
+            capturedIp.set(rateLimitingFilter.getClientIp((HttpServletRequest) req));
         });
 
         assertEquals("203.0.113.195", capturedIp.get(), "ForwardedHeaderFilter must extract true client IP from X-Forwarded-For");
@@ -83,7 +81,7 @@ public class RateLimitingReverseProxyTest {
 
         AtomicReference<String> capturedIp = new AtomicReference<>();
         forwardedHeaderFilter.doFilter(request, new MockHttpServletResponse(), (req, res) -> {
-            capturedIp.set(req.getRemoteAddr());
+            capturedIp.set(rateLimitingFilter.getClientIp((HttpServletRequest) req));
         });
 
         assertEquals("198.51.100.42", capturedIp.get(), "Must resolve the first (originating) client IP in proxy chain");
@@ -140,5 +138,68 @@ public class RateLimitingReverseProxyTest {
         assertEquals(429, res.getStatus());
         assertEquals("60", res.getHeader("Retry-After"));
     }
-}
 
+    @Test
+    @DisplayName("6. Customer OTP request endpoint enforces 10 req/min per forwarded client IP behind proxy")
+    void testCustomerOtpEndpoint_RateLimitedPerForwardedClientIp() throws Exception {
+        String clientIp1 = "203.0.113.88";
+        String clientIp2 = "203.0.113.99";
+
+        // Client 1 sends 10 OTP requests to /api/customer/storefront/tracking/request-otp (passes)
+        for (int i = 0; i < 10; i++) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/customer/storefront/tracking/request-otp");
+            req.setRemoteAddr("10.0.0.1");
+            req.addHeader("X-Forwarded-For", clientIp1);
+            MockHttpServletResponse res = executeFilterChain(req);
+            assertEquals(200, res.getStatus(), "OTP request " + (i + 1) + " for Client 1 must pass");
+        }
+
+        // Client 1 sends 11th OTP request -> 429 Too Many Requests
+        MockHttpServletRequest req11 = new MockHttpServletRequest("POST", "/api/customer/storefront/tracking/request-otp");
+        req11.setRemoteAddr("10.0.0.1");
+        req11.addHeader("X-Forwarded-For", clientIp1);
+        MockHttpServletResponse res11 = executeFilterChain(req11);
+        assertEquals(429, res11.getStatus(), "11th OTP request for Client 1 must be rate limited");
+        assertTrue(res11.getContentAsString().contains("Rate limit exceeded"));
+
+        // Client 2 sends 1st OTP request behind the same proxy -> MUST PASS (isolated bucket)
+        MockHttpServletRequest reqClient2 = new MockHttpServletRequest("POST", "/api/customer/storefront/tracking/request-otp");
+        reqClient2.setRemoteAddr("10.0.0.1");
+        reqClient2.addHeader("X-Forwarded-For", clientIp2);
+        MockHttpServletResponse resClient2 = executeFilterChain(reqClient2);
+        assertEquals(200, resClient2.getStatus(), "Client 2 must have an independent rate limit bucket");
+    }
+
+    @Test
+    @DisplayName("7. Ephemeral port numbers are stripped to prevent bucket proliferation across TCP connections")
+    void testStripPort_RemovesPortFromIpv4AndIpv6() {
+        assertEquals("192.168.1.1", RateLimitingFilter.stripPort("192.168.1.1:8080"));
+        assertEquals("192.168.1.1", RateLimitingFilter.stripPort("192.168.1.1"));
+        assertEquals("2001:db8::1", RateLimitingFilter.stripPort("[2001:db8::1]:8080"));
+        assertEquals("2001:db8::1", RateLimitingFilter.stripPort("2001:db8::1"));
+        assertNull(RateLimitingFilter.stripPort(null));
+    }
+
+    @Test
+    @DisplayName("8. Sanitize IP key bounds string length and normalizes casing to prevent map pollution")
+    void testSanitizeIpKey() {
+        assertEquals("unknown", RateLimitingFilter.sanitizeIpKey(null));
+        assertEquals("unknown", RateLimitingFilter.sanitizeIpKey(""));
+        assertEquals("192.168.1.1", RateLimitingFilter.sanitizeIpKey("  192.168.1.1  "));
+        assertEquals("2001:db8::1", RateLimitingFilter.sanitizeIpKey("2001:DB8::1"));
+
+        String veryLongIp = "a".repeat(100);
+        assertEquals(64, RateLimitingFilter.sanitizeIpKey(veryLongIp).length());
+    }
+
+    @Test
+    @DisplayName("9. RateLimitingFilter has explicit @Order annotation ensuring precedence before Spring Security")
+    void testFilterOrderAnnotation() {
+        Order order = RateLimitingFilter.class.getAnnotation(Order.class);
+        assertNotNull(order, "RateLimitingFilter must have @Order annotation");
+        assertTrue(order.value() < -100,
+                "RateLimitingFilter order (" + order.value() + ") must run before Spring Security (-100)");
+        assertTrue(order.value() > Ordered.HIGHEST_PRECEDENCE,
+                "RateLimitingFilter order (" + order.value() + ") must run after ForwardedHeaderFilter (HIGHEST_PRECEDENCE)");
+    }
+}

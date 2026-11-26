@@ -31,6 +31,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import com.cakeplatform.api.modules.storefront.dto.StorefrontShopSummaryDTO;
 import com.cakeplatform.api.modules.storefront.dto.PopularCityDTO;
+import com.cakeplatform.api.modules.storefront.dto.StorefrontStatsDTO;
 import com.cakeplatform.api.modules.storefront.dto.ShopSummaryProjection;
 import com.cakeplatform.api.modules.storefront.dto.PopularCityProjection;
 import com.cakeplatform.api.modules.shop.BusinessType;
@@ -100,6 +101,19 @@ public class CustomerStorefrontService {
             this.operatingHoursService = new com.cakeplatform.api.modules.shop.service.OperatingHoursService();
         }
         return this.operatingHoursService;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cakeplatform.api.modules.notification.EmailService emailService;
+
+    private final java.util.concurrent.ConcurrentHashMap<String, Long> sentCodEmailTimestamps = new java.util.concurrent.ConcurrentHashMap<>();
+
+    public void setEmailService(com.cakeplatform.api.modules.notification.EmailService emailService) {
+        this.emailService = emailService;
+    }
+
+    public void clearCodConfirmationEmailDeduplicationCache() {
+        this.sentCodEmailTimestamps.clear();
     }
 
 
@@ -306,6 +320,24 @@ public class CustomerStorefrontService {
             lastPopularCitiesCacheTime = System.currentTimeMillis();
             return freshList.stream().limit(effectiveLimit).collect(Collectors.toList());
         }
+    }
+
+    /**
+     * Retrieve real-time storefront statistics directly from actual database records.
+     * Never returns fabricated, estimated, or inflated figures.
+     */
+    public StorefrontStatsDTO getStorefrontStats() {
+        long totalRegistered = shopRepository.count();
+        long active = shopRepository.countByStatus(ShopStatus.ACTIVE);
+        long verified = shopRepository.countByVerificationStatus(VerificationStatus.VERIFIED);
+        long reviews = (productReviewRepository != null) ? productReviewRepository.count() : 0L;
+
+        return StorefrontStatsDTO.builder()
+                .totalRegisteredBakeries(totalRegistered)
+                .activeBakeries(active)
+                .verifiedBakeries(verified)
+                .totalReviews(reviews)
+                .build();
     }
 
     public Page<StorefrontShopSummaryDTO> discoverShopsPaged(
@@ -1406,7 +1438,249 @@ public class CustomerStorefrontService {
             }
         }
 
+        // Send Confirmation Email to Customer (Only for COD orders upon placement with valid customer email)
+        if (!isOnlinePayment) {
+            final Order finalSavedOrder = savedOrder;
+            if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+                org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                        new org.springframework.transaction.support.TransactionSynchronization() {
+                            @Override
+                            public void afterCommit() {
+                                sendCodOrderConfirmationEmail(finalSavedOrder);
+                            }
+                        }
+                );
+            } else {
+                sendCodOrderConfirmationEmail(finalSavedOrder);
+            }
+        }
+
         return savedOrder;
+    }
+
+    private com.cakeplatform.api.modules.notification.EmailService resolveEmailService() {
+        if (this.emailService != null) {
+            return this.emailService;
+        }
+        try {
+            org.springframework.web.context.request.RequestAttributes attrs = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+            if (attrs instanceof org.springframework.web.context.request.ServletRequestAttributes servletAttrs) {
+                return org.springframework.web.context.support.WebApplicationContextUtils
+                        .getRequiredWebApplicationContext(servletAttrs.getRequest().getServletContext())
+                        .getBean(com.cakeplatform.api.modules.notification.EmailService.class);
+            }
+        } catch (Exception ignored) {
+            // Context resolution fallback
+        }
+        return null;
+    }
+
+    public static boolean isValidCustomerEmail(String email) {
+        if (email == null) {
+            return false;
+        }
+        String trimmed = email.trim();
+        if (trimmed.isEmpty()) {
+            return false;
+        }
+        return trimmed.matches("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$");
+    }
+
+    public boolean sendCodOrderConfirmationEmail(Order order) {
+        if (order == null || order.getOrderNumber() == null) {
+            return false;
+        }
+
+        // 1. Enforce COD payment method only
+        String paymentMethod = order.getPaymentMethod();
+        boolean isCod = paymentMethod != null && (
+                "COD".equalsIgnoreCase(paymentMethod.trim()) 
+                || "CASH_ON_DELIVERY".equalsIgnoreCase(paymentMethod.trim())
+        );
+        if (!isCod) {
+            return false;
+        }
+
+        // 2. Do not send COD confirmation emails for failed or cancelled orders
+        String orderStatus = order.getOrderStatus();
+        if (orderStatus != null && (
+                "CANCELLED".equalsIgnoreCase(orderStatus)
+                || "PAYMENT_FAILED".equalsIgnoreCase(orderStatus)
+                || "REJECTED".equalsIgnoreCase(orderStatus)
+        )) {
+            return false;
+        }
+
+        // 3. Validate customer email availability and format
+        String customerEmail = order.getCustomerEmail();
+        if (!isValidCustomerEmail(customerEmail)) {
+            log.debug("COD order {} has no valid email address; confirmation email skipped.", order.getOrderNumber());
+            return false;
+        }
+
+        // 4. Prevent duplicate confirmation emails: Atomic check-and-put
+        if (sentCodEmailTimestamps.putIfAbsent(order.getOrderNumber(), System.currentTimeMillis()) != null) {
+            log.info("COD confirmation email already sent or dispatched for order {}. Suppressing duplicate.", order.getOrderNumber());
+            return false;
+        }
+
+        // Prune old timestamps if cache exceeds 10,000 entries
+        if (sentCodEmailTimestamps.size() > 10000) {
+            long cutoff = System.currentTimeMillis() - 86_400_000L;
+            sentCodEmailTimestamps.entrySet().removeIf(e -> e.getValue() < cutoff);
+        }
+
+        try {
+            com.cakeplatform.api.modules.notification.EmailService emailSvc = resolveEmailService();
+            if (emailSvc == null) {
+                log.warn("EmailService unavailable; unable to dispatch COD confirmation email for order {}", order.getOrderNumber());
+                return false;
+            }
+
+            Shop shop = order.getShop();
+            String shopName = (shop != null && shop.getBusinessName() != null && !shop.getBusinessName().isBlank())
+                    ? shop.getBusinessName().trim()
+                    : "CakeStore Bakery";
+
+            String subject = String.format("Order Confirmation: #%s at %s [Cash on Delivery]", order.getOrderNumber(), shopName);
+            String body = buildCodOrderConfirmationEmailBody(order, shop, shopName);
+
+            emailSvc.sendEmail(customerEmail.trim(), subject, body);
+            log.info("Dispatched COD order confirmation email for order {} to customer", order.getOrderNumber());
+            return true;
+        } catch (Exception ex) {
+            log.error("Failed to send COD order confirmation email for order {}: {}", order.getOrderNumber(), ex.getMessage());
+            return false;
+        }
+    }
+
+    public String buildCodOrderConfirmationEmailBody(Order order, Shop shop, String shopName) {
+        StringBuilder sb = new StringBuilder();
+        String customerName = (order.getCustomerName() != null && !order.getCustomerName().isBlank())
+                ? order.getCustomerName().trim()
+                : "Customer";
+
+        sb.append("Hello ").append(customerName).append(",\n\n");
+        sb.append("Thank you for your order with ").append(shopName).append(" on CakeStore!\n");
+        sb.append("Your Cash on Delivery order has been placed successfully and received by the bakery.\n\n");
+
+        sb.append("==================================================\n");
+        sb.append("ORDER DETAILS\n");
+        sb.append("==================================================\n");
+        sb.append("Order Number   : ").append(order.getOrderNumber()).append("\n");
+        sb.append("Bakery         : ").append(shopName).append("\n");
+
+        if (shop != null) {
+            if (shop.getPhone() != null && !shop.getPhone().isBlank()) {
+                sb.append("Bakery Phone   : ").append(shop.getPhone().trim()).append("\n");
+            }
+            if (shop.getEmail() != null && !shop.getEmail().isBlank()) {
+                sb.append("Bakery Email   : ").append(shop.getEmail().trim()).append("\n");
+            }
+            String shopLoc = shop.getAddress();
+            if (shopLoc == null || shopLoc.isBlank()) {
+                shopLoc = shop.getCity();
+            }
+            if (shopLoc != null && !shopLoc.isBlank()) {
+                sb.append("Bakery Location: ").append(shopLoc.trim()).append("\n");
+            }
+        }
+
+        sb.append("Payment Method : Cash on Delivery (COD)\n");
+        sb.append("Payment Status : Pending (Please pay upon delivery/pickup)\n");
+
+        boolean isSelfPickup = "SELF_PICKUP".equalsIgnoreCase(order.getFulfillmentMethod());
+        sb.append("Fulfillment    : ").append(isSelfPickup ? "Self-Pickup / Store Pickup" : "Home Delivery").append("\n");
+
+        if (order.getDeliveryAddress() != null && !order.getDeliveryAddress().isBlank()) {
+            sb.append(isSelfPickup ? "Pickup Details : " : "Delivery Address: ")
+              .append(order.getDeliveryAddress().trim()).append("\n");
+        }
+
+        if (order.getDeliveryDate() != null) {
+            sb.append("Delivery Date  : ").append(order.getDeliveryDate()).append("\n");
+        }
+        String slotDetails = order.fetchDeliverySlotDetails();
+        if (slotDetails != null && !slotDetails.isBlank()) {
+            sb.append("Delivery Slot  : ").append(slotDetails).append("\n");
+        }
+
+        if (order.getSpecialInstructions() != null && !order.getSpecialInstructions().isBlank()) {
+            sb.append("Instructions   : ").append(order.getSpecialInstructions().trim()).append("\n");
+        }
+
+        sb.append("\n==================================================\n");
+        sb.append("ITEMS ORDERED\n");
+        sb.append("==================================================\n");
+
+        if (order.getItems() != null && !order.getItems().isEmpty()) {
+            int idx = 1;
+            for (OrderItem item : order.getItems()) {
+                String itemName = item.getProductNameSnapshot();
+                if (itemName == null || itemName.isBlank()) {
+                    itemName = (item.getProduct() != null && item.getProduct().getName() != null)
+                            ? item.getProduct().getName()
+                            : "Cake Item";
+                }
+                sb.append(idx++).append(". ").append(itemName);
+                if (item.getVariantName() != null && !item.getVariantName().isBlank()) {
+                    sb.append(" (").append(item.getVariantName().trim()).append(")");
+                }
+                sb.append("\n");
+
+                int qty = item.getQuantity() != null ? item.getQuantity() : 1;
+                java.math.BigDecimal unitPrice = item.getUnitPrice() != null ? item.getUnitPrice() : java.math.BigDecimal.ZERO;
+                java.math.BigDecimal itemTotal = item.getTotalPrice() != null ? item.getTotalPrice() : unitPrice.multiply(java.math.BigDecimal.valueOf(qty));
+                sb.append("   Quantity    : ").append(qty).append(" x ₹").append(unitPrice.stripTrailingZeros().toPlainString())
+                  .append(" = ₹").append(itemTotal.stripTrailingZeros().toPlainString()).append("\n");
+
+                if (item.getDietaryPreference() != null && !item.getDietaryPreference().isBlank()) {
+                    sb.append("   Dietary     : ").append(item.getDietaryPreference().trim()).append("\n");
+                }
+                if (item.getCakeMessage() != null && !item.getCakeMessage().isBlank()) {
+                    sb.append("   Message     : \"").append(item.getCakeMessage().trim()).append("\"\n");
+                }
+                if (item.getAddonsSummary() != null && !item.getAddonsSummary().isBlank()) {
+                    sb.append("   Addons      : ").append(item.getAddonsSummary().trim()).append("\n");
+                }
+            }
+        } else {
+            sb.append("No item details recorded.\n");
+        }
+
+        sb.append("--------------------------------------------------\n");
+        java.math.BigDecimal subtotal = order.getSubtotal() != null ? order.getSubtotal() : java.math.BigDecimal.ZERO;
+        sb.append("Subtotal       : ₹").append(subtotal.stripTrailingZeros().toPlainString()).append("\n");
+
+        if (order.getDiscountAmount() != null && order.getDiscountAmount().compareTo(java.math.BigDecimal.ZERO) > 0) {
+            sb.append("Discount       : -₹").append(order.getDiscountAmount().stripTrailingZeros().toPlainString());
+            if (order.getCouponCode() != null && !order.getCouponCode().isBlank()) {
+                sb.append(" (Coupon: ").append(order.getCouponCode().trim()).append(")");
+            }
+            sb.append("\n");
+        }
+
+        java.math.BigDecimal deliveryFee = order.getDeliveryCharge() != null ? order.getDeliveryCharge() : java.math.BigDecimal.ZERO;
+        sb.append("Delivery Fee   : ₹").append(deliveryFee.stripTrailingZeros().toPlainString()).append("\n");
+
+        sb.append("--------------------------------------------------\n");
+        java.math.BigDecimal total = order.getTotalAmount() != null ? order.getTotalAmount() : subtotal.add(deliveryFee);
+        sb.append("Total Amount   : ₹").append(total.stripTrailingZeros().toPlainString()).append("\n");
+        sb.append("==================================================\n\n");
+
+        sb.append("ORDER TRACKING:\n");
+        sb.append("You can track your order live anytime by visiting:\n");
+        sb.append("/orders/").append(order.getOrderNumber()).append("\n\n");
+        sb.append("Or visit the CakeStore tracking portal and enter your phone number and order number.\n\n");
+
+        sb.append("Need help? Contact ").append(shopName);
+        if (shop != null && shop.getPhone() != null && !shop.getPhone().isBlank()) {
+            sb.append(" directly at ").append(shop.getPhone().trim());
+        }
+        sb.append(".\n\n");
+        sb.append("Thank you for ordering with CakeStore!\n");
+
+        return sb.toString();
     }
 
     public Order getGuestOrder(String orderNumber) {

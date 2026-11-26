@@ -8,6 +8,7 @@ import { Navbar } from '@/components/common/Navbar';
 import { Footer } from '@/components/common/Footer';
 import { HeroSection } from '@/components/customer/marketplace/HeroSection';
 import { BakeryGrid } from '@/components/customer/marketplace/BakeryGrid';
+import { HowItWorks } from '@/components/customer/marketplace/HowItWorks';
 import { BespokeCakeBridge } from '@/components/customer/marketplace/BespokeCakeBridge';
 import { TrustBadges } from '@/components/customer/marketplace/TrustBadges';
 import { OwnerCTA } from '@/components/customer/marketplace/OwnerCTA';
@@ -242,8 +243,8 @@ export default function HomePage() {
     <div className="min-h-screen flex flex-col bg-brand-cream-light">
       <Navbar />
 
-      <main className="flex-1">
-        {/* Hero Section with Bakery Background */}
+      <main className="flex-1 page-enter">
+        {/* 1. Hero Section with Baker recruitment pill, Search, City Pills, and Category Discovery */}
         <HeroSection
           onSearch={handleHeroSearch}
           activeCategory={activeCategory}
@@ -255,22 +256,22 @@ export default function HomePage() {
           }}
         />
 
-        {/* Standalone Advanced Location Filter */}
-        <div className="px-4 sm:px-6 lg:px-8">
+        {/* Standalone Location Selector */}
+        <div className="px-4 sm:px-6 lg:px-8 -mt-2">
           <AdvancedLocationFilter
             onFilterChange={handleLocationFilterChange}
             shopCount={totalElements ?? shops.length}
           />
         </div>
 
-        {/* Top Rated Bakeries Section */}
+        {/* 3A. Top Rated Artisanal Bakeries (Curated when rating data exists) */}
         <TopRatedSection
           shops={topRatedShops}
           isLoading={isTopRatedLoading}
           error={topRatedError}
         />
 
-        {/* Dietary Filters */}
+        {/* Dietary preferences filter */}
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-4 mb-2 flex justify-center">
           <DietaryFilter
             selected={selectedDietary}
@@ -278,7 +279,7 @@ export default function HomePage() {
           />
         </div>
 
-        {/* Featured Bakeries Grid */}
+        {/* 3B. Featured Bakeries Grid with Pagination, Card Hover, and Empty Recovery */}
         <BakeryGrid
           shops={shops}
           isLoading={isLoading}
@@ -300,13 +301,16 @@ export default function HomePage() {
           }
         />
 
+        {/* 4. How CakeStore Works (3-step lifecycle) */}
+        <HowItWorks />
+
         {/* Bespoke Custom Cake Studio Bridge */}
         <BespokeCakeBridge />
 
         {/* Trust & Food Safety Guarantees */}
         <TrustBadges />
 
-        {/* Call to Action for Bakery Owners */}
+        {/* 6. Baker Partnership / 0% Commission Section */}
         <OwnerCTA />
       </main>
 
