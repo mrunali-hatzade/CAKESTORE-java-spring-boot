@@ -35,6 +35,7 @@ public class OwnerDashboardService {
     private final EnquiryRepository enquiryRepository;
     private final CustomCakeRequestRepository customCakeRequestRepository;
     private final com.cakeplatform.api.modules.security.ShopAccessValidator shopAccessValidator;
+    private final OperatingHoursService operatingHoursService;
 
         public OwnerDashboardStatsResponse getDashboardStats(Long ownerId) {
         Shop shop = shopAccessValidator.validateDashboardAccess(ownerId);
@@ -66,9 +67,12 @@ public class OwnerDashboardService {
         }
 
         // Action Items & Server Authoritative Logic
-        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.systemDefault());
-        java.time.LocalDateTime startOfDay = today.atStartOfDay();
-        java.time.LocalDateTime endOfDay = today.plusDays(1).atStartOfDay();
+        java.time.ZoneId shopZone = operatingHoursService.resolveZoneId(shop.getTimezone());
+        java.time.LocalDate today = java.time.LocalDate.now(shopZone);
+        java.time.ZonedDateTime localStart = today.atStartOfDay(shopZone);
+        java.time.ZonedDateTime localEnd = today.plusDays(1).atStartOfDay(shopZone);
+        java.time.LocalDateTime startOfDay = localStart.withZoneSameInstant(java.time.ZoneId.of("UTC")).toLocalDateTime();
+        java.time.LocalDateTime endOfDay = localEnd.withZoneSameInstant(java.time.ZoneId.of("UTC")).toLocalDateTime();
         
         long pendingConfOrders = orderRepository.countPendingConfirmationOrdersForShop(shopId);
         

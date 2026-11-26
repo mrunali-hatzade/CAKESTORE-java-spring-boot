@@ -84,6 +84,12 @@ public class Order {
     @Column(name = "payment_method")
     private String paymentMethod; // e.g., COD, ONLINE_PAYMENT
 
+    @Column(name = "order_source", nullable = false)
+    private String orderSource = "ONLINE_STOREFRONT"; // ONLINE_STOREFRONT, POS_WALK_IN, CUSTOM_INQUIRY
+
+    @Column(name = "payment_notes")
+    private String paymentNotes;
+
     @Column(name = "transaction_id")
     private String transactionId;
 
@@ -135,4 +141,11 @@ public class Order {
 
     @Column(name = "coupon_code")
     private String couponCode;
+
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
+
+    @Column(name = "financial_status", nullable = false, length = 35)
+    private String financialStatus = "UNCOLLECTED";
 }

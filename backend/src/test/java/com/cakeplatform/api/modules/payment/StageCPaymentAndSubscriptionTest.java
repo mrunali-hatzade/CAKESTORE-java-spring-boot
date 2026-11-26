@@ -902,50 +902,31 @@ public class StageCPaymentAndSubscriptionTest {
     // =========================================================================
 
     @Test
-    @DisplayName("C6.1: Customer create payment order returns server-authoritative amount")
+    @DisplayName("C6.1: Customer create payment order is blocked by Slice 1 containment")
     void testCustomerCreatePaymentOrder_AuthoritativeAmount() {
-        Order order = new Order();
-        order.setId(50L);
-        order.setOrderNumber("ORD-AUTH-100");
-        order.setOrderStatus("NEW");
-        order.setPaymentStatus("UNPAID");
-        order.setTotalAmount(BigDecimal.valueOf(1850.50));
-        order.setShop(testShop);
-        order.setCustomerName("Rohan Verma");
-
-        when(orderRepository.findByOrderNumber("ORD-AUTH-100")).thenReturn(Optional.of(order));
-        doReturn("order_rzp_real_mock100").when(razorpayService)
-                .createCustomerOrder(eq(BigDecimal.valueOf(1850.50)), eq("ORD-AUTH-100"), any(), any());
-
         ResponseEntity<Map<String, Object>> response =
                 customerPaymentController.createCustomerPaymentOrder("ORD-AUTH-100");
 
-        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
         Map<String, Object> body = response.getBody();
         assertNotNull(body);
-        assertEquals(BigDecimal.valueOf(1850.50), body.get("amount"));
-        assertEquals(185050L, body.get("amountPaise"));
-        assertEquals(TEST_KEY_ID, body.get("keyId"));
-        assertEquals("Sweet Delights Bakery", body.get("shopName"));
-        assertEquals("order_rzp_real_mock100", body.get("razorpayOrderId"));
+        assertEquals("UNAVAILABLE", body.get("status"));
+        assertEquals("ONLINE_PAYMENT_UNAVAILABLE", body.get("error"));
+        assertEquals("ORD-AUTH-100", body.get("orderNumber"));
+        verify(razorpayService, never()).createCustomerOrder(any(), any(), any(), any());
     }
 
     @Test
-    @DisplayName("C6.2: Customer create payment order rejects cancelled or already paid orders")
+    @DisplayName("C6.2: Customer create payment order returns 400 unavailable for cancelled or paid orders as well")
     void testCustomerCreatePaymentOrder_RejectsInvalidState() {
-        Order cancelledOrder = new Order();
-        cancelledOrder.setOrderStatus("CANCELLED");
-        when(orderRepository.findByOrderNumber("ORD-CANCELLED")).thenReturn(Optional.of(cancelledOrder));
+        ResponseEntity<Map<String, Object>> cancelledRes =
+                customerPaymentController.createCustomerPaymentOrder("ORD-CANCELLED");
+        assertEquals(HttpStatus.BAD_REQUEST, cancelledRes.getStatusCode());
+        assertEquals("ONLINE_PAYMENT_UNAVAILABLE", cancelledRes.getBody().get("error"));
 
-        assertThrows(IllegalStateException.class, () ->
-                customerPaymentController.createCustomerPaymentOrder("ORD-CANCELLED"));
-
-        Order paidOrder = new Order();
-        paidOrder.setOrderStatus("CONFIRMED");
-        paidOrder.setPaymentStatus("PAID");
-        when(orderRepository.findByOrderNumber("ORD-PAID")).thenReturn(Optional.of(paidOrder));
-
-        assertThrows(IllegalStateException.class, () ->
-                customerPaymentController.createCustomerPaymentOrder("ORD-PAID"));
+        ResponseEntity<Map<String, Object>> paidRes =
+                customerPaymentController.createCustomerPaymentOrder("ORD-PAID");
+        assertEquals(HttpStatus.BAD_REQUEST, paidRes.getStatusCode());
+        assertEquals("ONLINE_PAYMENT_UNAVAILABLE", paidRes.getBody().get("error"));
     }
 }

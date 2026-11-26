@@ -322,6 +322,7 @@ export interface ShopSettings {
   isOwnerEnabled?: boolean;
   isMarketplaceRestricted?: boolean;
   marketplaceRestrictionReason?: string | null;
+  timezone?: string;
 }
 
 export interface SubscriptionPlanSummary {

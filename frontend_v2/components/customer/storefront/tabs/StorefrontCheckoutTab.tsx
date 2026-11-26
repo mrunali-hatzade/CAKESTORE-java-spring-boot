@@ -1652,30 +1652,36 @@ export const StorefrontCheckoutTab: React.FC<StorefrontCheckoutTabProps> = ({
                   <Banknote className="w-5 h-5" />
                 </div>
                 <div>
-                  <p className="text-xs font-bold">Pay on Delivery</p>
-                  <p className="text-[11px] text-brand-muted mt-0.5">Cash or UPI upon delivery</p>
+                  <p className="text-xs font-bold">
+                    {effectiveFulfillmentMethod === 'SELF_PICKUP' ? 'Pay at Bakery Counter' : 'Pay on Delivery (COD)'}
+                  </p>
+                  <p className="text-[11px] text-brand-muted mt-0.5">
+                    {effectiveFulfillmentMethod === 'SELF_PICKUP'
+                      ? 'Cash or UPI when you pick up your cake'
+                      : 'Cash or UPI upon delivery'}
+                  </p>
                 </div>
               </button>
 
-              <button
-                type="button"
-                onClick={() => setPaymentMethod('ONLINE')}
-                className={`p-4 rounded-2xl border text-left transition-all flex items-start gap-3.5 ${
-                  paymentMethod === 'ONLINE'
-                    ? 'bg-brand-blush/80 border-brand-plum text-brand-espresso shadow-xs'
-                    : 'bg-white border-brand-border hover:bg-brand-cream/40 text-brand-espresso'
-                }`}
+              <div
+                aria-disabled="true"
+                className="p-4 rounded-2xl border border-brand-border/60 bg-brand-cream/30 text-left flex items-start gap-3.5 opacity-75 cursor-not-allowed"
               >
-                <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                  paymentMethod === 'ONLINE' ? 'bg-brand-plum text-white' : 'bg-brand-cream text-brand-plum'
-                }`}>
+                <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-brand-cream text-brand-muted">
                   <CreditCard className="w-5 h-5" />
                 </div>
                 <div>
-                  <p className="text-xs font-bold">Pay Online</p>
-                  <p className="text-[11px] text-brand-muted mt-0.5">Instant UPI, Cards & Netbanking</p>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <p className="text-xs font-bold text-brand-espresso">Pay Online</p>
+                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-200">
+                      Unavailable
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-brand-muted mt-0.5 leading-snug">
+                    Online payment is currently unavailable for this bakery. Please use {effectiveFulfillmentMethod === 'SELF_PICKUP' ? 'Pay at Bakery Counter' : 'Pay on Delivery (COD)'}.
+                  </p>
                 </div>
-              </button>
+              </div>
             </div>
           </div>
         </div>

@@ -18,6 +18,10 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     List<Order> findByShopIdOrderByCreatedAtDesc(Long shopId);
     org.springframework.data.domain.Page<Order> findByShopIdOrderByCreatedAtDesc(Long shopId, Pageable pageable);
     Optional<Order> findByIdAndShopId(Long id, Long shopId);
+
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT o FROM Order o WHERE o.id = :id AND o.shop.id = :shopId")
+    Optional<Order> findByIdAndShopIdWithLock(@Param("id") Long id, @Param("shopId") Long shopId);
     Optional<Order> findByOrderNumber(String orderNumber);
 
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
@@ -337,5 +341,46 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
            @Param("endDate") LocalDateTime endDate,
            @Param("query") String query,
            Pageable pageable);
+
+    // ==========================================
+    // Phase 1: Daily Operations Repository Queries
+    // ==========================================
+
+    @Query("SELECT COUNT(o) FROM Order o WHERE o.shop.id = :shopId " +
+           "AND o.createdAt >= :startDate AND o.createdAt < :endDate " +
+           "AND UPPER(COALESCE(o.orderStatus, '')) != 'CANCELLED' " +
+           "AND NOT (UPPER(COALESCE(o.paymentMethod, '')) IN ('ONLINE_PAYMENT', 'RAZORPAY') " +
+           "         AND UPPER(COALESCE(o.paymentStatus, '')) NOT IN ('PAID', 'COMPLETED'))")
+    long countBookedOrdersForShopBetween(
+           @Param("shopId") Long shopId,
+           @Param("startDate") LocalDateTime startDate,
+           @Param("endDate") LocalDateTime endDate);
+
+    @Query("SELECT COALESCE(SUM(o.totalAmount), 0) FROM Order o WHERE o.shop.id = :shopId " +
+           "AND o.createdAt >= :startDate AND o.createdAt < :endDate " +
+           "AND UPPER(COALESCE(o.orderStatus, '')) != 'CANCELLED' " +
+           "AND NOT (UPPER(COALESCE(o.paymentMethod, '')) IN ('ONLINE_PAYMENT', 'RAZORPAY') " +
+           "         AND UPPER(COALESCE(o.paymentStatus, '')) NOT IN ('PAID', 'COMPLETED'))")
+    BigDecimal sumBookedGrossValueForShopBetween(
+           @Param("shopId") Long shopId,
+           @Param("startDate") LocalDateTime startDate,
+           @Param("endDate") LocalDateTime endDate);
+
+    @Query("SELECT o FROM Order o WHERE o.shop.id = :shopId " +
+           "AND o.deliveryDate = :date " +
+           "AND UPPER(COALESCE(o.orderStatus, '')) != 'CANCELLED' " +
+           "AND NOT (UPPER(COALESCE(o.paymentMethod, '')) IN ('ONLINE_PAYMENT', 'RAZORPAY') " +
+           "         AND UPPER(COALESCE(o.paymentStatus, '')) NOT IN ('PAID', 'COMPLETED')) " +
+           "ORDER BY o.deliverySlot.startTime ASC NULLS LAST, o.createdAt ASC")
+    List<Order> findDailyFulfillmentOrdersForShop(
+           @Param("shopId") Long shopId,
+           @Param("date") java.time.LocalDate date);
+
+    @Query("SELECT COALESCE(SUM(o.totalAmount), 0) FROM Order o WHERE o.shop.id = :shopId " +
+           "AND o.deliveryDate = :date " +
+           "AND UPPER(COALESCE(o.orderStatus, '')) IN ('COMPLETED', 'DELIVERED')")
+    BigDecimal sumFulfilledOrderValueForShopAndDate(
+           @Param("shopId") Long shopId,
+           @Param("date") java.time.LocalDate date);
 }
 

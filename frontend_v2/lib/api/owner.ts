@@ -313,6 +313,23 @@ export const ownerApi = {
       params: { q: query },
     });
   },
+
+  // Daily Operations (Phase 1)
+  getDailyOperationsSummary: async (date?: string): Promise<import('@/types/operations').DailyOperationsSummary> => {
+    return apiClient.get<import('@/types/operations').DailyOperationsSummary>('/api/owner/operations/summary', {
+      params: date ? { date } : {},
+    });
+  },
+
+  getDailyFulfillment: async (date?: string, type: 'ALL' | 'DELIVERY' | 'PICKUP' = 'ALL', status: 'ALL' | 'PENDING' | 'COMPLETED' = 'ALL'): Promise<import('@/types/operations').DailyFulfillmentItem[]> => {
+    return apiClient.get<import('@/types/operations').DailyFulfillmentItem[]>('/api/owner/operations/fulfillment', {
+      params: {
+        ...(date ? { date } : {}),
+        type,
+        status,
+      },
+    });
+  },
 };
 
 

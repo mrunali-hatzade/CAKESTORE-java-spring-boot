@@ -92,73 +92,20 @@ public class CustomerPaymentController {
     }
 
     /**
-     * C1: Create / initialize a real Razorpay payment order for a customer order.
-     * The payable amount is strictly authoritative from the server-side Order entity.
+     * C1 (CONTAINED - Phase 2.10.8B Slice 1):
+     * Corporate Razorpay credentials must NOT be used for new bakery customer-order payments.
+     * Returns a structured 400 response indicating online payment is unavailable.
      */
     @PostMapping("/{orderNumber}/create-payment-order")
     public ResponseEntity<Map<String, Object>> createCustomerPaymentOrder(
             @PathVariable String orderNumber) {
-        Order order = orderRepository.findByOrderNumber(orderNumber)
-                .orElseThrow(() -> new IllegalArgumentException("Order not found: " + orderNumber));
-
-        if ("CANCELLED".equalsIgnoreCase(order.getOrderStatus())) {
-            throw new IllegalStateException("Cannot initiate payment for a cancelled order");
-        }
-        if ("PAID".equalsIgnoreCase(order.getPaymentStatus())) {
-            throw new IllegalStateException("Order is already paid");
-        }
-
-        BigDecimal authoritativeAmount = order.getTotalAmount();
-        long amountPaise = authoritativeAmount.multiply(BigDecimal.valueOf(100))
-                .setScale(0, java.math.RoundingMode.UNNECESSARY).longValueExact();
-
-        // Check if an existing PENDING payment order can be reused to avoid duplicates on repeated initiation
-        String razorpayOrderId = null;
-        Payment payment = null;
-        if (order.getTransactionId() != null && order.getTransactionId().startsWith("order_")) {
-            payment = paymentRepository.findByProviderOrderId(order.getTransactionId()).orElse(null);
-            if (payment != null && "PENDING".equalsIgnoreCase(payment.getStatus())) {
-                razorpayOrderId = payment.getProviderOrderId();
-            }
-        }
-
-        if (razorpayOrderId == null) {
-            String receiptId = "rcpt_" + order.getOrderNumber();
-            Long shopId = order.getShop() != null ? order.getShop().getId() : null;
-            razorpayOrderId = razorpayService.createCustomerOrder(authoritativeAmount, order.getOrderNumber(), shopId, receiptId);
-
-            if (payment == null) {
-                payment = new Payment();
-                payment.setShop(order.getShop());
-                payment.setAmount(authoritativeAmount);
-                payment.setCurrency("INR");
-                payment.setProvider("RAZORPAY");
-                payment.setStatus("PENDING");
-            }
-            payment.setProviderOrderId(razorpayOrderId);
-            payment.setFailureReason("ORDER:" + order.getOrderNumber());
-            paymentRepository.save(payment);
-
-            order.setPaymentMethod("RAZORPAY");
-            order.setTransactionId(razorpayOrderId);
-            orderRepository.save(order);
-        }
-
-        Map<String, Object> responseMap = new java.util.HashMap<>();
-        responseMap.put("orderNumber", order.getOrderNumber());
-        responseMap.put("razorpayOrderId", razorpayOrderId);
-        responseMap.put("amount", authoritativeAmount);
-        responseMap.put("amountPaise", amountPaise);
-        responseMap.put("currency", "INR");
-        responseMap.put("keyId", razorpayService.getKeyId() != null ? razorpayService.getKeyId() : "");
-        responseMap.put("shopName", order.getShop() != null ? order.getShop().getBusinessName() : "CakeStore");
-        responseMap.put("customerName", order.getCustomerName() != null ? order.getCustomerName() : "");
-        responseMap.put("customerEmail", order.getCustomerEmail() != null ? order.getCustomerEmail() : "");
-        responseMap.put("customerPhone", order.getCustomerPhone() != null ? order.getCustomerPhone() : "");
-        if (jwtService != null) {
-            responseMap.put("checkoutToken", jwtService.generateCheckoutToken(order.getOrderNumber(), order.getCustomerPhone()));
-        }
-        return ResponseEntity.ok(responseMap);
+        log.warn("Blocked attempt to create corporate Razorpay payment order for customer order {}", orderNumber);
+        return ResponseEntity.status(org.springframework.http.HttpStatus.BAD_REQUEST).body(Map.of(
+                "status", "UNAVAILABLE",
+                "error", "ONLINE_PAYMENT_UNAVAILABLE",
+                "orderNumber", orderNumber,
+                "message", "Online payment is currently unavailable for bakery orders. Please place your order using Cash on Delivery (COD) or Store Pickup."
+        ));
     }
 
     /**

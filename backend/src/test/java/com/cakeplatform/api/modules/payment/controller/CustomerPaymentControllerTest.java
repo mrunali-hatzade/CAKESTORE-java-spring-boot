@@ -105,25 +105,17 @@ public class CustomerPaymentControllerTest {
     }
 
     @Test
-    void createCustomerPaymentOrder_UsesAuthoritativeDbAmountAndCallsRazorpayService() throws Exception {
-        when(orderRepository.findByOrderNumber("ORD-TEST-1234")).thenReturn(Optional.of(testOrder));
-        when(razorpayService.createCustomerOrder(eq(new BigDecimal("1250.00")), eq("ORD-TEST-1234"), eq(10L), any()))
-                .thenReturn("order_rzp_real_9999");
-
+    void createCustomerPaymentOrder_BlockedByContainment_ReturnsUnavailable() throws Exception {
         mockMvc.perform(post("/api/storefront/orders/ORD-TEST-1234/create-payment-order")
                         .contentType(MediaType.APPLICATION_JSON))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.orderNumber", is("ORD-TEST-1234")))
-                .andExpect(jsonPath("$.razorpayOrderId", is("order_rzp_real_9999")))
-                .andExpect(jsonPath("$.amount", is(1250.00)))
-                .andExpect(jsonPath("$.amountPaise", is(125000)))
-                .andExpect(jsonPath("$.currency", is("INR")))
-                .andExpect(jsonPath("$.keyId", is("rzp_test_mockKey")))
-                .andExpect(jsonPath("$.shopName", is("Sweet Delights")));
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status", is("UNAVAILABLE")))
+                .andExpect(jsonPath("$.error", is("ONLINE_PAYMENT_UNAVAILABLE")))
+                .andExpect(jsonPath("$.orderNumber", is("ORD-TEST-1234")));
 
-        verify(razorpayService, times(1)).createCustomerOrder(eq(new BigDecimal("1250.00")), eq("ORD-TEST-1234"), eq(10L), any());
-        verify(paymentRepository, times(1)).save(any(Payment.class));
-        verify(orderRepository, times(1)).save(any(Order.class));
+        verify(razorpayService, never()).createCustomerOrder(any(), any(), any(), any());
+        verify(paymentRepository, never()).save(any(Payment.class));
+        verify(orderRepository, never()).save(any(Order.class));
     }
 
     @Test

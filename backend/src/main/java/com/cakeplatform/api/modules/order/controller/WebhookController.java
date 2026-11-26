@@ -172,6 +172,42 @@ public class WebhookController {
                             return ResponseEntity.ok("Webhook processed (ignored, order refunded)");
                         }
 
+                        // Safeguard (Containment): Do not allow webhook to hijack COD orders without an initiated online payment
+                        if ("COD".equalsIgnoreCase(order.getPaymentMethod()) && order.getTransactionId() == null) {
+                            log.warn("Webhook rejected: Order {} is a COD order with no initiated online payment.", orderNumber);
+                            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("Order is not initiated for online payment");
+                        }
+
+                        // Safeguard: Verify gateway order/payment ID matches previously initiated transaction if present
+                        if (order.getTransactionId() != null
+                                && !order.getTransactionId().equals(razorpayOrderId)
+                                && !order.getTransactionId().equals(transactionId)) {
+                            log.warn("Webhook rejected: Order {} transactionId {} does not match webhook order_id {}",
+                                    orderNumber, order.getTransactionId(), razorpayOrderId);
+                            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("Gateway order ID mismatch");
+                        }
+
+                        // Validate Amount & Currency against authoritative Order record
+                        Object amountObj = entity.get("amount");
+                        if (amountObj != null) {
+                            long capturedAmountPaise = amountObj instanceof Number
+                                    ? ((Number) amountObj).longValue()
+                                    : Long.parseLong(String.valueOf(amountObj));
+                            long expectedAmountPaise = order.getTotalAmount().multiply(BigDecimal.valueOf(100))
+                                    .setScale(0, java.math.RoundingMode.UNNECESSARY).longValueExact();
+                            if (capturedAmountPaise != expectedAmountPaise) {
+                                log.warn("Webhook rejected: Amount mismatch for order {}. Expected {}, got {}",
+                                        orderNumber, expectedAmountPaise, capturedAmountPaise);
+                                return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("Amount mismatch");
+                            }
+                        }
+                        String capturedCurrency = (String) entity.get("currency");
+                        if (capturedCurrency != null && !"INR".equalsIgnoreCase(capturedCurrency)) {
+                            log.warn("Webhook rejected: Currency mismatch for order {}. Expected INR, got {}",
+                                    orderNumber, capturedCurrency);
+                            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("Currency mismatch");
+                        }
+
                         boolean wasCancelled = "CANCELLED".equalsIgnoreCase(order.getOrderStatus());
 
                         order.setPaymentStatus("PAID");

@@ -334,14 +334,14 @@ public class CodOrderConfirmationEmailTest {
     }
 
     @Test
-    @DisplayName("COD-EMAIL-09: Online payment orders (ONLINE_PAYMENT) do not trigger COD confirmation email")
+    @DisplayName("COD-EMAIL-09: Online payment orders (ONLINE_PAYMENT) are blocked by Slice 1 containment and do not trigger email")
     void testOnlinePaymentOrdersDoNotTriggerCodConfirmationEmail() {
         GuestOrderRequest request = createValidCodRequest("online.buyer@example.com");
         request.setPaymentMethod("ONLINE_PAYMENT");
 
-        Order placedOrder = storefrontService.placeGuestOrder(1L, request);
-        assertNotNull(placedOrder);
-        assertEquals("PAYMENT_PENDING", placedOrder.getOrderStatus());
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () ->
+                storefrontService.placeGuestOrder(1L, request));
+        assertTrue(ex.getMessage().contains("Online payment is currently unavailable"));
 
         verify(emailService, never()).sendEmail(any(), any(), any());
     }

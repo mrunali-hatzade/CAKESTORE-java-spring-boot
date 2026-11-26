@@ -1140,6 +1140,11 @@ public class CustomerStorefrontService {
 
         boolean isOnlinePayment = "ONLINE_PAYMENT".equalsIgnoreCase(request.getPaymentMethod())
                 || "RAZORPAY".equalsIgnoreCase(request.getPaymentMethod());
+        if (isOnlinePayment) {
+            throw new IllegalArgumentException(
+                    "Online payment is currently unavailable for bakery orders. Please select Cash on Delivery (COD) or Store Pickup."
+            );
+        }
 
         Order order = new Order();
         order.setShop(shop);

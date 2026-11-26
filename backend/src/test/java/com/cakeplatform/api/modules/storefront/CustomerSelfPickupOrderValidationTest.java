@@ -327,15 +327,15 @@ public class CustomerSelfPickupOrderValidationTest {
         assertEquals("NEW", codOrder.getOrderStatus(), "COD orders start in NEW status");
         assertEquals("PENDING", codOrder.getPaymentStatus());
 
-        // Test ONLINE_PAYMENT (Razorpay)
+        // Test ONLINE_PAYMENT (blocked by Slice 1 containment)
         GuestOrderRequest onlineRequest = createBaseRequest();
         onlineRequest.setFulfillmentMethod("SELF_PICKUP");
         onlineRequest.setDeliverySlotId(null);
         onlineRequest.setPaymentMethod("ONLINE_PAYMENT");
 
-        Order onlineOrder = storefrontService.placeGuestOrder(1L, onlineRequest);
-        assertEquals("PAYMENT_PENDING", onlineOrder.getOrderStatus(), "Online payment orders start in PAYMENT_PENDING status");
-        assertEquals("PENDING", onlineOrder.getPaymentStatus());
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () ->
+                storefrontService.placeGuestOrder(1L, onlineRequest));
+        assertTrue(ex.getMessage().contains("Online payment is currently unavailable"));
     }
 
     @Test

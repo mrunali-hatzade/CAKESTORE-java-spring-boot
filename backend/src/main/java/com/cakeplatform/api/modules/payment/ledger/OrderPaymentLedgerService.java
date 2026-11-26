@@ -1,0 +1,589 @@
+package com.cakeplatform.api.modules.payment.ledger;
+
+import com.cakeplatform.api.modules.order.Order;
+import com.cakeplatform.api.modules.order.OrderRepository;
+import com.cakeplatform.api.modules.user.User;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * Core transactional service for the immutable retail payment ledger (Phase 2.10.8B - Slice 2B).
+ * Enforces canonical lock order:
+ *   1. orders row (PESSIMISTIC_WRITE)
+ *   2. original collection transaction row (PESSIMISTIC_WRITE)
+ *   3. refund request row (PESSIMISTIC_WRITE)
+ */
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class OrderPaymentLedgerService {
+
+    private static final Set<String> ALLOWED_MANUAL_METHODS = Set.of("CASH", "MANUAL_UPI", "CARD_POS");
+    private static final List<String> ACTIVE_REFUND_STATUSES = List.of("APPROVED", "PROCESSING", "PARTIALLY_SETTLED");
+    private static final List<String> OBLIGATION_REFUND_STATUSES = List.of("APPROVED", "PROCESSING", "PARTIALLY_SETTLED", "SETTLED");
+    private static final List<String> OPEN_INTENT_STATUSES = List.of("INITIATED", "PROCESSING");
+
+    private final OrderRepository orderRepository;
+    private final OrderPaymentTransactionRepository transactionRepository;
+    private final OrderRefundRequestRepository refundRequestRepository;
+    private final OrderPaymentReconciliationRepository reconciliationRepository;
+    private final OrderPriceAdjustmentRepository priceAdjustmentRepository;
+    private final OrderPaymentIntentRepository intentRepository;
+
+    /**
+     * Record an offline/manual collection (CASH, MANUAL_UPI, CARD_POS).
+     * Strictly enforces amount > 0 and amount <= outstanding balance (B_due).
+     */
+    @Transactional
+    public OrderPaymentTransaction recordManualCollection(
+            Long shopId,
+            Long orderId,
+            BigDecimal rawAmount,
+            String paymentMethod,
+            String collectionPurpose,
+            String externalReference,
+            String idempotencyKey,
+            User recordedByUser,
+            Instant effectiveAt,
+            String notes) {
+
+        validateIdempotencyKey(idempotencyKey);
+        Optional<OrderPaymentTransaction> existing = transactionRepository.findByIdempotencyKey(idempotencyKey);
+        if (existing.isPresent()) {
+            return existing.get();
+        }
+
+        BigDecimal amount = normalizePositiveMoney(rawAmount, "Collection amount");
+        String method = normalizeAndValidateManualMethod(paymentMethod);
+        String purpose = (collectionPurpose != null && !collectionPurpose.isBlank())
+                ? collectionPurpose.trim().toUpperCase()
+                : "FULL_OR_BALANCE";
+
+        Order order = lockOrder(orderId, shopId);
+        if ("CANCELLED".equalsIgnoreCase(order.getOrderStatus())) {
+            throw new IllegalStateException("Cannot record manual collection on a cancelled order");
+        }
+
+        OrderFinancialSummary summary = computeSummaryInternal(order);
+        if (amount.compareTo(summary.getOutstandingBalance()) > 0) {
+            throw new IllegalArgumentException(String.format(
+                    "Collection amount ₹%s exceeds remaining outstanding balance ₹%s",
+                    amount, summary.getOutstandingBalance()));
+        }
+
+        OrderPaymentTransaction tx = new OrderPaymentTransaction();
+        tx.setTransactionRef("TXN-" + UUID.randomUUID().toString().substring(0, 12).toUpperCase());
+        tx.setOrder(order);
+        tx.setShop(order.getShop());
+        tx.setAmount(amount);
+        tx.setCurrency("INR");
+        tx.setEntryType("COLLECTION");
+        tx.setPaymentMethod(method);
+        tx.setCollectionPurpose(purpose);
+        tx.setGatewayProvider("OFFLINE");
+        tx.setExternalReference(externalReference);
+        tx.setIdempotencyKey(idempotencyKey);
+        tx.setProvenance("MANUAL_RECORDED");
+        tx.setRecordedByUser(recordedByUser);
+        tx.setEffectiveAt(effectiveAt != null ? effectiveAt : Instant.now());
+        tx.setNotes(notes);
+
+        OrderPaymentTransaction saved = transactionRepository.saveAndFlush(tx);
+
+        OrderPaymentReconciliation rec = new OrderPaymentReconciliation();
+        rec.setTransactionId(saved.getId());
+        rec.setOrder(order);
+        rec.setShop(order.getShop());
+        rec.setStatus("MATCHED");
+        reconciliationRepository.save(rec);
+
+        recomputeAndPersistFinancialStatus(order);
+        return saved;
+    }
+
+    /**
+     * Record a correction reversal (cashier mistake contra-entry) against an original manual collection.
+     * Does NOT count as a customer refund (R_settled), but reduces C_settled and consumes collection capacity.
+     */
+    @Transactional
+    public OrderPaymentTransaction recordCorrectionReversal(
+            Long shopId,
+            Long orderId,
+            Long originalCollectionId,
+            BigDecimal rawAmount,
+            String idempotencyKey,
+            User recordedByUser,
+            String reason) {
+
+        validateIdempotencyKey(idempotencyKey);
+        Optional<OrderPaymentTransaction> existing = transactionRepository.findByIdempotencyKey(idempotencyKey);
+        if (existing.isPresent()) {
+            return existing.get();
+        }
+        if (reason == null || reason.isBlank()) {
+            throw new IllegalArgumentException("Correction reversal reason is required");
+        }
+
+        BigDecimal amount = normalizePositiveMoney(rawAmount, "Correction reversal amount");
+
+        // Canonical lock order: 1. Order -> 2. Original Collection
+        Order order = lockOrder(orderId, shopId);
+        OrderPaymentTransaction origCollection = lockOriginalCollection(originalCollectionId, orderId, shopId);
+
+        if (!"COLLECTION".equals(origCollection.getEntryType())) {
+            throw new IllegalArgumentException("Correction reversal must reference a COLLECTION transaction");
+        }
+        if ("ONLINE_GATEWAY".equals(origCollection.getPaymentMethod())) {
+            throw new IllegalStateException("Online gateway captures cannot be reversed via manual correction reversal; use refund workflow");
+        }
+
+        BigDecimal available = computeAvailableCollectionCapacity(origCollection);
+        if (amount.compareTo(available) > 0) {
+            throw new IllegalArgumentException(String.format(
+                    "Correction reversal amount ₹%s exceeds available collection capacity ₹%s", amount, available));
+        }
+
+        OrderPaymentTransaction reversal = new OrderPaymentTransaction();
+        reversal.setTransactionRef("REV-" + UUID.randomUUID().toString().substring(0, 12).toUpperCase());
+        reversal.setOrder(order);
+        reversal.setShop(order.getShop());
+        reversal.setAmount(amount);
+        reversal.setCurrency(origCollection.getCurrency());
+        reversal.setEntryType("CORRECTION_REVERSAL");
+        reversal.setPaymentMethod(origCollection.getPaymentMethod());
+        reversal.setCollectionPurpose("CORRECTION");
+        reversal.setOriginalCollectionId(origCollection.getId());
+        reversal.setGatewayProvider("OFFLINE");
+        reversal.setIdempotencyKey(idempotencyKey);
+        reversal.setProvenance("MANUAL_RECORDED");
+        reversal.setRecordedByUser(recordedByUser);
+        reversal.setEffectiveAt(Instant.now());
+        reversal.setNotes(reason.trim());
+
+        OrderPaymentTransaction saved = transactionRepository.saveAndFlush(reversal);
+        recomputeAndPersistFinancialStatus(order);
+        return saved;
+    }
+
+    /**
+     * Create an approved refund obligation against a specific original collection.
+     * Reserves capacity without double-counting when executed.
+     */
+    @Transactional
+    public OrderRefundRequest createRefundRequest(
+            Long shopId,
+            Long orderId,
+            Long originalCollectionId,
+            BigDecimal rawAmount,
+            String refundMethod,
+            String reason,
+            String idempotencyKey,
+            User approvedByUser,
+            boolean autoApprove) {
+
+        validateIdempotencyKey(idempotencyKey);
+        Optional<OrderRefundRequest> existing = refundRequestRepository.findByIdempotencyKey(idempotencyKey);
+        if (existing.isPresent()) {
+            return existing.get();
+        }
+        if (reason == null || reason.isBlank()) {
+            throw new IllegalArgumentException("Refund reason is required");
+        }
+
+        BigDecimal amount = normalizePositiveMoney(rawAmount, "Refund amount");
+
+        // Canonical lock order: 1. Order -> 2. Original Collection
+        Order order = lockOrder(orderId, shopId);
+        OrderPaymentTransaction origCollection = lockOriginalCollection(originalCollectionId, orderId, shopId);
+
+        if (!"COLLECTION".equals(origCollection.getEntryType())) {
+            throw new IllegalArgumentException("Refund request must reference a COLLECTION transaction");
+        }
+
+        if (autoApprove) {
+            BigDecimal available = computeAvailableCollectionCapacity(origCollection);
+            if (amount.compareTo(available) > 0) {
+                throw new IllegalArgumentException(String.format(
+                        "Requested refund ₹%s exceeds available collection capacity ₹%s", amount, available));
+            }
+        }
+
+        OrderRefundRequest req = new OrderRefundRequest();
+        req.setRefundRef("RFD-" + UUID.randomUUID().toString().substring(0, 12).toUpperCase());
+        req.setOrder(order);
+        req.setShop(order.getShop());
+        req.setOriginalCollectionId(origCollection.getId());
+        req.setCurrency(origCollection.getCurrency());
+        req.setRequestedAmount(amount);
+        req.setRefundMethod(refundMethod != null ? refundMethod.trim().toUpperCase() : "CASH");
+        req.setStatus(autoApprove ? "APPROVED" : "REQUESTED");
+        req.setReason(reason.trim());
+        req.setApprovedByUser(autoApprove ? approvedByUser : null);
+        req.setIdempotencyKey(idempotencyKey);
+
+        OrderRefundRequest saved = refundRequestRepository.saveAndFlush(req);
+        recomputeAndPersistFinancialStatus(order);
+        return saved;
+    }
+
+    /**
+     * Execute a full or partial refund against an approved refund request.
+     * Supports multiple executions up to requestedAmount without double-counting reservations.
+     */
+    @Transactional
+    public OrderPaymentTransaction executeRefund(
+            Long shopId,
+            Long orderId,
+            Long refundRequestId,
+            BigDecimal rawExecutionAmount,
+            String gatewayRefundId,
+            String externalReference,
+            String idempotencyKey,
+            User executedByUser) {
+
+        validateIdempotencyKey(idempotencyKey);
+        Optional<OrderPaymentTransaction> existing = transactionRepository.findByIdempotencyKey(idempotencyKey);
+        if (existing.isPresent()) {
+            return existing.get();
+        }
+
+        BigDecimal execAmount = normalizePositiveMoney(rawExecutionAmount, "Refund execution amount");
+
+        // Canonical lock order: 1. Order -> 2. Original Collection -> 3. Refund Request
+        Order order = lockOrder(orderId, shopId);
+        OrderRefundRequest reqInitial = refundRequestRepository.findByIdAndOrderIdAndShopIdWithLock(refundRequestId, orderId, shopId)
+                .orElseThrow(() -> new IllegalArgumentException("Refund request not found"));
+        OrderPaymentTransaction origCollection = lockOriginalCollection(reqInitial.getOriginalCollectionId(), orderId, shopId);
+        OrderRefundRequest req = refundRequestRepository.findByIdAndOrderIdAndShopIdWithLock(refundRequestId, orderId, shopId)
+                .orElseThrow(() -> new IllegalArgumentException("Refund request not found"));
+
+        if (!List.of("APPROVED", "PROCESSING", "PARTIALLY_SETTLED", "FAILED").contains(req.getStatus())) {
+            throw new IllegalStateException("Refund request in status " + req.getStatus() + " cannot be executed");
+        }
+
+        BigDecimal alreadySettledOnReq = transactionRepository.sumSettledByRefundRequestId(req.getId());
+        BigDecimal remainingOnReq = req.getRequestedAmount().subtract(alreadySettledOnReq);
+        if (execAmount.compareTo(remainingOnReq) > 0) {
+            throw new IllegalArgumentException(String.format(
+                    "Refund execution ₹%s exceeds remaining approved refund amount ₹%s", execAmount, remainingOnReq));
+        }
+
+        String paymentMethod = "GATEWAY_REFUND".equals(req.getRefundMethod()) ? "ONLINE_GATEWAY" : req.getRefundMethod();
+        String provider = "GATEWAY_REFUND".equals(req.getRefundMethod()) ? origCollection.getGatewayProvider() : "OFFLINE";
+
+        OrderPaymentTransaction refundTx = new OrderPaymentTransaction();
+        refundTx.setTransactionRef("RFX-" + UUID.randomUUID().toString().substring(0, 12).toUpperCase());
+        refundTx.setOrder(order);
+        refundTx.setShop(order.getShop());
+        refundTx.setRefundRequestId(req.getId());
+        refundTx.setOriginalCollectionId(origCollection.getId());
+        refundTx.setAmount(execAmount);
+        refundTx.setCurrency(req.getCurrency());
+        refundTx.setEntryType("REFUND");
+        refundTx.setPaymentMethod(paymentMethod);
+        refundTx.setCollectionPurpose("REFUND_DISBURSAL");
+        refundTx.setGatewayProvider(provider);
+        refundTx.setGatewayRefundId(gatewayRefundId);
+        refundTx.setExternalReference(externalReference);
+        refundTx.setIdempotencyKey(idempotencyKey);
+        refundTx.setProvenance("GATEWAY_REFUND".equals(req.getRefundMethod()) ? "VERIFIED_GATEWAY" : "MANUAL_RECORDED");
+        refundTx.setRecordedByUser(executedByUser);
+        refundTx.setEffectiveAt(Instant.now());
+        refundTx.setNotes(req.getReason());
+
+        OrderPaymentTransaction savedTx = transactionRepository.saveAndFlush(refundTx);
+
+        BigDecimal newSettledOnReq = alreadySettledOnReq.add(execAmount);
+        if (newSettledOnReq.compareTo(req.getRequestedAmount()) == 0) {
+            req.setStatus("SETTLED");
+        } else {
+            req.setStatus("PARTIALLY_SETTLED");
+        }
+        req.setFailureMessage(null);
+        refundRequestRepository.save(req);
+
+        recomputeAndPersistFinancialStatus(order);
+        return savedTx;
+    }
+
+    /**
+     * Mark a refund execution attempt as FAILED without inserting any financial ledger transaction.
+     */
+    @Transactional
+    public OrderRefundRequest markRefundFailed(Long shopId, Long orderId, Long refundRequestId, String failureMessage) {
+        Order order = lockOrder(orderId, shopId);
+        OrderRefundRequest req = refundRequestRepository.findByIdAndOrderIdAndShopIdWithLock(refundRequestId, orderId, shopId)
+                .orElseThrow(() -> new IllegalArgumentException("Refund request not found"));
+        if ("SETTLED".equals(req.getStatus()) || "CANCELLED".equals(req.getStatus())) {
+            throw new IllegalStateException("Cannot mark terminal refund request as FAILED");
+        }
+        req.setStatus("FAILED");
+        req.setFailureMessage(failureMessage);
+        OrderRefundRequest saved = refundRequestRepository.save(req);
+        recomputeAndPersistFinancialStatus(order);
+        return saved;
+    }
+
+    /**
+     * Cancel an unexecuted or failed refund request, releasing its reserved collection capacity.
+     */
+    @Transactional
+    public OrderRefundRequest cancelRefundRequest(Long shopId, Long orderId, Long refundRequestId) {
+        Order order = lockOrder(orderId, shopId);
+        OrderRefundRequest req = refundRequestRepository.findByIdAndOrderIdAndShopIdWithLock(refundRequestId, orderId, shopId)
+                .orElseThrow(() -> new IllegalArgumentException("Refund request not found"));
+        BigDecimal settledOnReq = transactionRepository.sumSettledByRefundRequestId(req.getId());
+        if (settledOnReq.compareTo(BigDecimal.ZERO) > 0) {
+            throw new IllegalStateException("Cannot cancel a refund request that already has settled partial executions");
+        }
+        req.setStatus("CANCELLED");
+        OrderRefundRequest saved = refundRequestRepository.save(req);
+        recomputeAndPersistFinancialStatus(order);
+        return saved;
+    }
+
+    /**
+     * Create a sequential immutable commercial price adjustment and update orders.total_amount.
+     */
+    @Transactional
+    public OrderPriceAdjustment recordPriceAdjustment(
+            Long shopId,
+            Long orderId,
+            String adjustmentType,
+            BigDecimal rawAdjustedPayable,
+            String reason,
+            User approvedByUser) {
+
+        if (rawAdjustedPayable == null || rawAdjustedPayable.compareTo(BigDecimal.ZERO) < 0) {
+            throw new IllegalArgumentException("Adjusted payable must be non-negative");
+        }
+        if (reason == null || reason.isBlank()) {
+            throw new IllegalArgumentException("Price adjustment reason is required");
+        }
+        if (approvedByUser == null) {
+            throw new IllegalArgumentException("Approver is required for price adjustments");
+        }
+
+        BigDecimal adjustedPayable = rawAdjustedPayable.setScale(2, RoundingMode.HALF_UP);
+        Order order = lockOrder(orderId, shopId);
+
+        if ("COMPLETED".equalsIgnoreCase(order.getOrderStatus()) || "FINANCIALLY_CLOSED".equalsIgnoreCase(order.getFinancialStatus())) {
+            throw new IllegalStateException("Cannot adjust price on a completed or financially closed order");
+        }
+        if ("CANCELLED".equalsIgnoreCase(order.getOrderStatus()) && !"CANCELLATION_SETTLEMENT".equalsIgnoreCase(adjustmentType)) {
+            throw new IllegalStateException("Cancelled orders only permit CANCELLATION_SETTLEMENT price adjustments");
+        }
+
+        BigDecimal previousPayable = order.getTotalAmount().setScale(2, RoundingMode.HALF_UP);
+        BigDecimal netChange = adjustedPayable.subtract(previousPayable);
+        int nextSeq = priceAdjustmentRepository.findMaxSequenceNoByOrderId(order.getId()) + 1;
+
+        OrderPriceAdjustment adj = new OrderPriceAdjustment();
+        adj.setOrder(order);
+        adj.setShop(order.getShop());
+        adj.setSequenceNo(nextSeq);
+        adj.setAdjustmentType(adjustmentType.trim().toUpperCase());
+        adj.setPreviousPayable(previousPayable);
+        adj.setAdjustedPayable(adjustedPayable);
+        adj.setNetChange(netChange);
+        adj.setReason(reason.trim());
+        adj.setApprovedByUser(approvedByUser);
+
+        // Save adjustment BEFORE updating order.totalAmount so PostgreSQL trigger validates previous_payable
+        OrderPriceAdjustment savedAdj = priceAdjustmentRepository.saveAndFlush(adj);
+
+        if (netChange.compareTo(BigDecimal.ZERO) != 0) {
+            List<OrderPaymentIntent> openIntents = intentRepository.findByOrderIdAndShopIdAndStatusIn(
+                    order.getId(), shopId, OPEN_INTENT_STATUSES);
+            for (OrderPaymentIntent intent : openIntents) {
+                intent.setStatus("CANCELLED");
+                intent.setFailureMessage("Order payable adjusted");
+                intentRepository.save(intent);
+            }
+            order.setTotalAmount(adjustedPayable);
+        }
+
+        recomputeAndPersistFinancialStatus(order);
+        return savedAdj;
+    }
+
+    @Transactional(readOnly = true)
+    public OrderFinancialSummary getOrderFinancialSummary(Long shopId, Long orderId) {
+        Order order = orderRepository.findByIdAndShopId(orderId, shopId)
+                .orElseThrow(() -> new IllegalArgumentException("Order not found or unauthorized"));
+        return computeSummaryInternal(order);
+    }
+
+    public BigDecimal computeAvailableCollectionCapacity(OrderPaymentTransaction collection) {
+        BigDecimal settledUsed = transactionRepository.sumConsumedSettledByOriginalCollectionId(collection.getId());
+        BigDecimal activeReserved = computeActiveReservedForCollection(collection.getId());
+        BigDecimal avail = collection.getAmount().subtract(settledUsed).subtract(activeReserved);
+        return avail.max(BigDecimal.ZERO);
+    }
+
+    private BigDecimal computeActiveReservedForCollection(Long collectionId) {
+        List<OrderRefundRequest> activeReqs = refundRequestRepository.findByOriginalCollectionIdAndStatusIn(
+                collectionId, ACTIVE_REFUND_STATUSES);
+        BigDecimal reserved = BigDecimal.ZERO;
+        for (OrderRefundRequest r : activeReqs) {
+            BigDecimal settledOnReq = transactionRepository.sumSettledByRefundRequestId(r.getId());
+            BigDecimal remaining = r.getRequestedAmount().subtract(settledOnReq).max(BigDecimal.ZERO);
+            reserved = reserved.add(remaining);
+        }
+        return reserved;
+    }
+
+    public OrderFinancialSummary computeSummaryInternal(Order order) {
+        Long orderId = order.getId();
+        Long shopId = order.getShop().getId();
+
+        BigDecimal payable = order.getTotalAmount() != null ? order.getTotalAmount().setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO;
+        BigDecimal grossCollections = transactionRepository.sumAmountByOrderIdAndShopIdAndEntryType(orderId, shopId, "COLLECTION");
+        BigDecimal correctionReversals = transactionRepository.sumAmountByOrderIdAndShopIdAndEntryType(orderId, shopId, "CORRECTION_REVERSAL");
+        BigDecimal settledCollections = grossCollections.subtract(correctionReversals);
+        BigDecimal settledRefunds = transactionRepository.sumAmountByOrderIdAndShopIdAndEntryType(orderId, shopId, "REFUND");
+        BigDecimal netCollections = settledCollections.subtract(settledRefunds);
+        BigDecimal outstandingBalance = payable.subtract(settledCollections).max(BigDecimal.ZERO);
+
+        List<OrderPaymentIntent> openIntents = intentRepository.findByOrderIdAndShopIdAndStatusIn(orderId, shopId, OPEN_INTENT_STATUSES);
+        BigDecimal pendingCollections = openIntents.stream()
+                .map(OrderPaymentIntent::getAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        List<OrderRefundRequest> obligationReqs = refundRequestRepository.findByOrderIdAndShopIdAndStatusIn(
+                orderId, shopId, OBLIGATION_REFUND_STATUSES);
+        BigDecimal approvedObligation = obligationReqs.stream()
+                .map(OrderRefundRequest::getRequestedAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        BigDecimal pendingRefundExec = BigDecimal.ZERO;
+        for (OrderRefundRequest r : obligationReqs) {
+            if (ACTIVE_REFUND_STATUSES.contains(r.getStatus())) {
+                BigDecimal settledOnReq = transactionRepository.sumSettledByRefundRequestId(r.getId());
+                pendingRefundExec = pendingRefundExec.add(r.getRequestedAmount().subtract(settledOnReq).max(BigDecimal.ZERO));
+            }
+        }
+
+        BigDecimal excessAmount = settledCollections.subtract(payable).max(BigDecimal.ZERO);
+        boolean unresolvedDiscrepancy = reconciliationRepository.existsByOrderIdAndShopIdAndStatus(orderId, shopId, "DISCREPANCY")
+                || excessAmount.compareTo(BigDecimal.ZERO) > 0;
+
+        String projectedStatus = deriveFinancialStatus(
+                order.getOrderStatus(),
+                payable,
+                settledCollections,
+                settledRefunds,
+                outstandingBalance,
+                pendingRefundExec,
+                unresolvedDiscrepancy
+        );
+
+        return OrderFinancialSummary.builder()
+                .orderId(orderId)
+                .shopId(shopId)
+                .authorizedPayable(payable)
+                .grossCollections(grossCollections)
+                .correctionReversals(correctionReversals)
+                .settledCollections(settledCollections)
+                .pendingCollections(pendingCollections)
+                .settledRefunds(settledRefunds)
+                .netCollections(netCollections)
+                .outstandingBalance(outstandingBalance)
+                .approvedRefundObligation(approvedObligation)
+                .pendingRefundExecution(pendingRefundExec)
+                .excessAmount(excessAmount)
+                .hasDiscrepancy(unresolvedDiscrepancy)
+                .financialStatus(projectedStatus)
+                .build();
+    }
+
+    @Transactional
+    public String recomputeAndPersistFinancialStatus(Order order) {
+        OrderFinancialSummary summary = computeSummaryInternal(order);
+        order.setFinancialStatus(summary.getFinancialStatus());
+        orderRepository.save(order);
+        return summary.getFinancialStatus();
+    }
+
+    private String deriveFinancialStatus(
+            String orderStatus,
+            BigDecimal payable,
+            BigDecimal settledCollections,
+            BigDecimal settledRefunds,
+            BigDecimal outstandingBalance,
+            BigDecimal pendingRefundExec,
+            boolean unresolvedDiscrepancy) {
+
+        if (unresolvedDiscrepancy) {
+            return "RECONCILIATION_REQUIRED";
+        }
+        if (pendingRefundExec.compareTo(BigDecimal.ZERO) > 0) {
+            return "REFUND_PENDING";
+        }
+        boolean isCancelled = "CANCELLED".equalsIgnoreCase(orderStatus);
+        if (settledCollections.compareTo(BigDecimal.ZERO) == 0) {
+            if (isCancelled && payable.compareTo(BigDecimal.ZERO) == 0) {
+                return "FINANCIALLY_VOID";
+            }
+            return "UNCOLLECTED";
+        }
+        if (settledRefunds.compareTo(BigDecimal.ZERO) > 0) {
+            if (settledRefunds.compareTo(settledCollections) >= 0) {
+                return isCancelled && payable.compareTo(BigDecimal.ZERO) == 0 ? "FINANCIALLY_CLOSED" : "REFUNDED";
+            }
+            return "PARTIALLY_REFUNDED";
+        }
+        if (outstandingBalance.compareTo(BigDecimal.ZERO) > 0) {
+            return "PARTIALLY_COLLECTED";
+        }
+        return isCancelled ? "FINANCIALLY_CLOSED" : "SETTLED";
+    }
+
+    private Order lockOrder(Long orderId, Long shopId) {
+        return orderRepository.findByIdAndShopIdWithLock(orderId, shopId)
+                .orElseThrow(() -> new IllegalArgumentException("Order not found or unauthorized"));
+    }
+
+    private OrderPaymentTransaction lockOriginalCollection(Long collectionId, Long orderId, Long shopId) {
+        return transactionRepository.findByIdAndOrderIdAndShopIdWithLock(collectionId, orderId, shopId)
+                .orElseThrow(() -> new IllegalArgumentException("Original collection transaction not found for order"));
+    }
+
+    private BigDecimal normalizePositiveMoney(BigDecimal raw, String label) {
+        if (raw == null) {
+            throw new IllegalArgumentException(label + " is required");
+        }
+        BigDecimal scaled = raw.setScale(2, RoundingMode.HALF_UP);
+        if (scaled.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new IllegalArgumentException(label + " must be greater than zero");
+        }
+        return scaled;
+    }
+
+    private void validateIdempotencyKey(String key) {
+        if (key == null || key.isBlank()) {
+            throw new IllegalArgumentException("Idempotency key is required");
+        }
+    }
+
+    private String normalizeAndValidateManualMethod(String paymentMethod) {
+        if (paymentMethod == null || paymentMethod.isBlank()) {
+            throw new IllegalArgumentException("Payment method is required");
+        }
+        String normalized = paymentMethod.trim().toUpperCase();
+        if (!ALLOWED_MANUAL_METHODS.contains(normalized)) {
+            throw new IllegalArgumentException("Unsupported manual payment method: " + paymentMethod);
+        }
+        return normalized;
+    }
+}
