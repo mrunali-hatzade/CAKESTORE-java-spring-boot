@@ -16,7 +16,12 @@ public interface OrderPaymentTransactionRepository extends JpaRepository<OrderPa
 
     List<OrderPaymentTransaction> findByOrderIdAndShopIdOrderByEffectiveAtAscIdAsc(Long orderId, Long shopId);
 
+    List<OrderPaymentTransaction> findByOrderIdInAndShopIdOrderByEffectiveAtAscIdAsc(List<Long> orderIds, Long shopId);
+
     Optional<OrderPaymentTransaction> findByIdempotencyKey(String idempotencyKey);
+
+    Optional<OrderPaymentTransaction> findByGatewayProviderAndGatewayPaymentIdAndEntryType(
+            String gatewayProvider, String gatewayPaymentId, String entryType);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT t FROM OrderPaymentTransaction t WHERE t.id = :id AND t.order.id = :orderId AND t.shop.id = :shopId")

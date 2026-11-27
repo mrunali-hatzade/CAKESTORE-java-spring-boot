@@ -202,4 +202,110 @@ class OrderPaymentLedgerServiceTest {
         assertEquals(new BigDecimal("1800.00"), order.getTotalAmount());
         assertEquals("CANCELLED", openIntent.getStatus());
     }
+
+    @Test
+    @DisplayName("recordVerifiedGatewayCollection: records live gateway collection and projects SETTLED")
+    void recordVerifiedGatewayCollection_success() {
+        when(transactionRepository.findByIdempotencyKey("gw-key-1")).thenReturn(Optional.empty());
+        when(transactionRepository.findByGatewayProviderAndGatewayPaymentIdAndEntryType("RAZORPAY", "pay_live_123", "COLLECTION"))
+                .thenReturn(Optional.empty());
+        when(orderRepository.findByIdAndShopIdWithLock(100L, 10L)).thenReturn(Optional.of(order));
+        when(transactionRepository.sumAmountByOrderIdAndShopIdAndEntryType(100L, 10L, "COLLECTION"))
+                .thenReturn(BigDecimal.ZERO)
+                .thenReturn(new BigDecimal("1500.00"));
+        when(transactionRepository.sumAmountByOrderIdAndShopIdAndEntryType(100L, 10L, "CORRECTION_REVERSAL"))
+                .thenReturn(BigDecimal.ZERO);
+        when(transactionRepository.sumAmountByOrderIdAndShopIdAndEntryType(100L, 10L, "REFUND"))
+                .thenReturn(BigDecimal.ZERO);
+        when(intentRepository.findByOrderIdAndShopIdAndStatusIn(eq(100L), eq(10L), anyList())).thenReturn(List.of());
+        when(refundRequestRepository.findByOrderIdAndShopIdAndStatusIn(eq(100L), eq(10L), anyList())).thenReturn(List.of());
+        when(reconciliationRepository.existsByOrderIdAndShopIdAndStatus(100L, 10L, "DISCREPANCY")).thenReturn(false);
+        when(transactionRepository.saveAndFlush(any())).thenAnswer(inv -> {
+            OrderPaymentTransaction tx = inv.getArgument(0);
+            tx.setId(777L);
+            return tx;
+        });
+
+        OrderPaymentTransaction saved = ledgerService.recordVerifiedGatewayCollection(
+                10L, 100L, new BigDecimal("1500.00"), "RAZORPAY",
+                "order_rzp_123", "pay_live_123", "gw-key-1", Instant.now(), "Verified capture");
+
+        assertEquals(777L, saved.getId());
+        assertEquals(new BigDecimal("1500.00"), saved.getAmount());
+        assertEquals("COLLECTION", saved.getEntryType());
+        assertEquals("ONLINE_GATEWAY", saved.getPaymentMethod());
+        assertEquals("VERIFIED_GATEWAY", saved.getProvenance());
+        assertEquals("SETTLED", order.getFinancialStatus());
+        verify(reconciliationRepository, times(1)).save(argThat(rec -> "MATCHED".equals(rec.getStatus())));
+    }
+
+    @Test
+    @DisplayName("recordVerifiedGatewayCollection: cancelled order records discrepancy and projects RECONCILIATION_REQUIRED")
+    void recordVerifiedGatewayCollection_cancelledOrder_projectsReconciliationRequired() {
+        order.setOrderStatus("CANCELLED");
+        when(transactionRepository.findByIdempotencyKey("gw-key-canc")).thenReturn(Optional.empty());
+        when(transactionRepository.findByGatewayProviderAndGatewayPaymentIdAndEntryType("RAZORPAY", "pay_canc_456", "COLLECTION"))
+                .thenReturn(Optional.empty());
+        when(orderRepository.findByIdAndShopIdWithLock(100L, 10L)).thenReturn(Optional.of(order));
+        when(transactionRepository.sumAmountByOrderIdAndShopIdAndEntryType(100L, 10L, "COLLECTION"))
+                .thenReturn(BigDecimal.ZERO)
+                .thenReturn(new BigDecimal("1500.00"));
+        when(transactionRepository.sumAmountByOrderIdAndShopIdAndEntryType(100L, 10L, "CORRECTION_REVERSAL"))
+                .thenReturn(BigDecimal.ZERO);
+        when(transactionRepository.sumAmountByOrderIdAndShopIdAndEntryType(100L, 10L, "REFUND"))
+                .thenReturn(BigDecimal.ZERO);
+        when(intentRepository.findByOrderIdAndShopIdAndStatusIn(eq(100L), eq(10L), anyList())).thenReturn(List.of());
+        when(refundRequestRepository.findByOrderIdAndShopIdAndStatusIn(eq(100L), eq(10L), anyList())).thenReturn(List.of());
+        when(reconciliationRepository.existsByOrderIdAndShopIdAndStatus(100L, 10L, "DISCREPANCY")).thenReturn(true);
+        when(transactionRepository.saveAndFlush(any())).thenAnswer(inv -> {
+            OrderPaymentTransaction tx = inv.getArgument(0);
+            tx.setId(888L);
+            return tx;
+        });
+
+        OrderPaymentTransaction saved = ledgerService.recordVerifiedGatewayCollection(
+                10L, 100L, new BigDecimal("1500.00"), "RAZORPAY",
+                "order_rzp_canc", "pay_canc_456", "gw-key-canc", Instant.now(), "Cancelled order capture");
+
+        assertEquals(888L, saved.getId());
+        assertEquals("RECONCILIATION_REQUIRED", order.getFinancialStatus());
+        verify(reconciliationRepository, times(1)).save(argThat(rec ->
+                "DISCREPANCY".equals(rec.getStatus()) && rec.getDiscrepancyReason().contains("previously cancelled")));
+    }
+
+    @Test
+    @DisplayName("recordVerifiedGatewayCollection: duplicate idempotency key returns existing transaction without re-execution")
+    void recordVerifiedGatewayCollection_idempotentByKey() {
+        OrderPaymentTransaction existing = new OrderPaymentTransaction();
+        existing.setId(999L);
+        existing.setIdempotencyKey("dup-gw-key");
+        when(transactionRepository.findByIdempotencyKey("dup-gw-key")).thenReturn(Optional.of(existing));
+
+        OrderPaymentTransaction result = ledgerService.recordVerifiedGatewayCollection(
+                10L, 100L, new BigDecimal("1500.00"), "RAZORPAY",
+                "order_rzp_123", "pay_live_123", "dup-gw-key", Instant.now(), null);
+
+        assertEquals(999L, result.getId());
+        verify(orderRepository, never()).findByIdAndShopIdWithLock(any(), any());
+        verify(transactionRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    @DisplayName("recordVerifiedGatewayCollection: duplicate gatewayPaymentId returns existing collection idempotently")
+    void recordVerifiedGatewayCollection_idempotentByGatewayPaymentId() {
+        when(transactionRepository.findByIdempotencyKey("different-key")).thenReturn(Optional.empty());
+        OrderPaymentTransaction existing = new OrderPaymentTransaction();
+        existing.setId(555L);
+        existing.setGatewayPaymentId("pay_already_captured");
+        when(transactionRepository.findByGatewayProviderAndGatewayPaymentIdAndEntryType("RAZORPAY", "pay_already_captured", "COLLECTION"))
+                .thenReturn(Optional.of(existing));
+
+        OrderPaymentTransaction result = ledgerService.recordVerifiedGatewayCollection(
+                10L, 100L, new BigDecimal("1500.00"), "RAZORPAY",
+                "order_rzp_123", "pay_already_captured", "different-key", Instant.now(), null);
+
+        assertEquals(555L, result.getId());
+        verify(orderRepository, never()).findByIdAndShopIdWithLock(any(), any());
+        verify(transactionRepository, never()).saveAndFlush(any());
+    }
 }

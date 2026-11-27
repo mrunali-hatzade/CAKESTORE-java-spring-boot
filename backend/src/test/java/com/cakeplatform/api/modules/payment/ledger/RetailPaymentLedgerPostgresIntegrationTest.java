@@ -227,4 +227,64 @@ public class RetailPaymentLedgerPostgresIntegrationTest {
         assertEquals(1, successCount.get(), "Exactly one ₹700 refund request may succeed against a ₹1000 collection");
         assertEquals(1, errors.size());
     }
+
+    @Test
+    @DisplayName("7. recordVerifiedGatewayCollection records immutable transaction, MATCHED reconciliation, and SETTLED status")
+    void recordVerifiedGatewayCollection_realPostgresExecution() {
+        String payId = "pay_test_" + UUID.randomUUID().toString().substring(0, 8);
+        String orderId = "order_rzp_" + UUID.randomUUID().toString().substring(0, 8);
+        String key = "GATEWAY_VERIFY_" + payId;
+
+        OrderPaymentTransaction tx = ledgerService.recordVerifiedGatewayCollection(
+                shopA.getId(), orderA.getId(), new BigDecimal("1000.00"), "RAZORPAY",
+                orderId, payId, key, Instant.now(), "Live customer verified collection"
+        );
+
+        assertNotNull(tx.getId());
+        assertEquals("COLLECTION", tx.getEntryType());
+        assertEquals("ONLINE_GATEWAY", tx.getPaymentMethod());
+        assertEquals("VERIFIED_GATEWAY", tx.getProvenance());
+        assertEquals("RAZORPAY", tx.getGatewayProvider());
+        assertEquals(payId, tx.getGatewayPaymentId());
+        assertEquals(orderId, tx.getGatewayOrderId());
+
+        Order refreshed = orderRepository.findById(orderA.getId()).orElseThrow();
+        assertEquals("SETTLED", refreshed.getFinancialStatus());
+
+        // Verify partial unique index prevents duplicate insert of same (gateway_provider, gateway_payment_id)
+        assertThrows(Exception.class, () -> {
+            ledgerService.recordVerifiedGatewayCollection(
+                    shopA.getId(), orderA.getId(), new BigDecimal("1000.00"), "RAZORPAY",
+                    orderId, payId, "different-key-" + UUID.randomUUID(), Instant.now(), "Duplicate"
+            );
+        });
+
+        // Replay with exact same idempotency key returns existing row idempotently
+        OrderPaymentTransaction replayed = ledgerService.recordVerifiedGatewayCollection(
+                shopA.getId(), orderA.getId(), new BigDecimal("1000.00"), "RAZORPAY",
+                orderId, payId, key, Instant.now(), "Replay"
+        );
+        assertEquals(tx.getId(), replayed.getId());
+    }
+
+    @Test
+    @DisplayName("8. recordVerifiedGatewayCollection on CANCELLED order records DISCREPANCY and projects RECONCILIATION_REQUIRED")
+    void recordVerifiedGatewayCollection_cancelledOrderPostgres() {
+        orderA.setOrderStatus("CANCELLED");
+        orderRepository.saveAndFlush(orderA);
+
+        String payId = "pay_canc_" + UUID.randomUUID().toString().substring(0, 8);
+        String orderId = "order_rzp_canc_" + UUID.randomUUID().toString().substring(0, 8);
+        String key = "GATEWAY_VERIFY_" + payId;
+
+        OrderPaymentTransaction tx = ledgerService.recordVerifiedGatewayCollection(
+                shopA.getId(), orderA.getId(), new BigDecimal("1000.00"), "RAZORPAY",
+                orderId, payId, key, Instant.now(), "Payment on cancelled order"
+        );
+
+        assertNotNull(tx.getId());
+        Order refreshed = orderRepository.findById(orderA.getId()).orElseThrow();
+        assertEquals("RECONCILIATION_REQUIRED", refreshed.getFinancialStatus());
+        assertEquals("CANCELLED", refreshed.getOrderStatus()); // slot remains cancelled
+    }
 }

@@ -59,6 +59,9 @@ public class CustomerPaymentControllerTest {
     @MockBean
     private com.cakeplatform.api.modules.shop.CouponRepository couponRepository;
 
+    @MockBean
+    private com.cakeplatform.api.modules.payment.ledger.OrderPaymentLedgerService ledgerService;
+
     @Autowired
     private ObjectMapper objectMapper;
 
@@ -710,6 +713,107 @@ public class CustomerPaymentControllerTest {
 
         assertNotEquals("PAID", testOrder.getPaymentStatus());
         assertNotEquals("CONFIRMED", testOrder.getOrderStatus());
+    }
+
+    @Test
+    void phase2_10_8L1_SuccessfulVerification_InvokesLedgerCollectionWithExpectedIdempotencyKey() throws Exception {
+        testOrder.setTransactionId("order_rzp_real_9999");
+        when(orderRepository.findByOrderNumber("ORD-TEST-1234")).thenReturn(Optional.of(testOrder));
+        when(orderRepository.findByOrderNumberWithLock("ORD-TEST-1234")).thenReturn(Optional.of(testOrder));
+        when(razorpayService.verifyPaymentSignature("order_rzp_real_9999", "pay_real_7777", "valid_sig")).thenReturn(true);
+
+        String checkoutToken = jwtService.generateCheckoutToken("ORD-TEST-1234", "9876543210");
+
+        Map<String, String> payload = Map.of(
+                "razorpayOrderId", "order_rzp_real_9999",
+                "razorpayPaymentId", "pay_real_7777",
+                "razorpaySignature", "valid_sig"
+        );
+
+        mockMvc.perform(post("/api/storefront/orders/ORD-TEST-1234/verify-payment")
+                        .header("X-Checkout-Token", checkoutToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status", is("SUCCESS")))
+                .andExpect(jsonPath("$.orderNumber", is("ORD-TEST-1234")));
+
+        assertEquals("PAID", testOrder.getPaymentStatus());
+        assertEquals("CONFIRMED", testOrder.getOrderStatus());
+        verify(ledgerService, times(1)).recordVerifiedGatewayCollection(
+                eq(testShop.getId()),
+                eq(testOrder.getId()),
+                eq(testOrder.getTotalAmount()),
+                eq("RAZORPAY"),
+                eq("order_rzp_real_9999"),
+                eq("pay_real_7777"),
+                eq("GATEWAY_VERIFY_pay_real_7777"),
+                any(),
+                contains("Customer checkout verified")
+        );
+    }
+
+    @Test
+    void phase2_10_8L1_CancelledOrderVerification_InvokesLedgerCollectionWithReconciliationReason() throws Exception {
+        testOrder.setTransactionId("order_rzp_real_9999");
+        testOrder.setOrderStatus("CANCELLED");
+        testOrder.setPaymentStatus("PENDING");
+        when(orderRepository.findByOrderNumber("ORD-TEST-1234")).thenReturn(Optional.of(testOrder));
+        when(orderRepository.findByOrderNumberWithLock("ORD-TEST-1234")).thenReturn(Optional.of(testOrder));
+        when(razorpayService.verifyPaymentSignature("order_rzp_real_9999", "pay_real_7777", "valid_sig")).thenReturn(true);
+
+        String checkoutToken = jwtService.generateCheckoutToken("ORD-TEST-1234", "9876543210");
+
+        Map<String, String> payload = Map.of(
+                "razorpayOrderId", "order_rzp_real_9999",
+                "razorpayPaymentId", "pay_real_7777",
+                "razorpaySignature", "valid_sig"
+        );
+
+        mockMvc.perform(post("/api/storefront/orders/ORD-TEST-1234/verify-payment")
+                        .header("X-Checkout-Token", checkoutToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status", is("RECONCILIATION_REQUIRED")));
+
+        assertEquals("PAID", testOrder.getPaymentStatus());
+        assertEquals("CANCELLED", testOrder.getOrderStatus()); // slot preserved
+        verify(ledgerService, times(1)).recordVerifiedGatewayCollection(
+                eq(testShop.getId()),
+                eq(testOrder.getId()),
+                eq(testOrder.getTotalAmount()),
+                eq("RAZORPAY"),
+                eq("order_rzp_real_9999"),
+                eq("pay_real_7777"),
+                eq("GATEWAY_VERIFY_pay_real_7777"),
+                any(),
+                contains("cancelled order")
+        );
+    }
+
+    @Test
+    void phase2_10_8L1_InvalidSignature_DoesNotInvokeLedgerService() throws Exception {
+        testOrder.setTransactionId("order_rzp_real_9999");
+        when(orderRepository.findByOrderNumber("ORD-TEST-1234")).thenReturn(Optional.of(testOrder));
+        when(orderRepository.findByOrderNumberWithLock("ORD-TEST-1234")).thenReturn(Optional.of(testOrder));
+        when(razorpayService.verifyPaymentSignature(any(), any(), any())).thenReturn(false);
+
+        String checkoutToken = jwtService.generateCheckoutToken("ORD-TEST-1234", "9876543210");
+
+        Map<String, String> payload = Map.of(
+                "razorpayOrderId", "order_rzp_real_9999",
+                "razorpayPaymentId", "pay_real_7777",
+                "razorpaySignature", "bad_sig"
+        );
+
+        mockMvc.perform(post("/api/storefront/orders/ORD-TEST-1234/verify-payment")
+                        .header("X-Checkout-Token", checkoutToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isBadRequest());
+
+        verify(ledgerService, never()).recordVerifiedGatewayCollection(any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
 }
 

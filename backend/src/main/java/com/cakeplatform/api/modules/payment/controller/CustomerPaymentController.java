@@ -18,6 +18,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.UUID;
+import com.cakeplatform.api.modules.payment.ledger.OrderPaymentLedgerService;
 
 @RestController
 @RequestMapping("/api/storefront/orders")
@@ -30,6 +31,7 @@ public class CustomerPaymentController {
     private final NotificationService notificationService;
     private final com.cakeplatform.api.modules.notification.AdminNotificationService adminNotificationService;
     private final com.cakeplatform.api.modules.shop.CouponRepository couponRepository;
+    private final OrderPaymentLedgerService ledgerService;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cakeplatform.api.modules.notification.EmailService emailService;
@@ -73,13 +75,15 @@ public class CustomerPaymentController {
             RazorpayService razorpayService,
             NotificationService notificationService,
             com.cakeplatform.api.modules.notification.AdminNotificationService adminNotificationService,
-            @org.springframework.beans.factory.annotation.Autowired(required = false) com.cakeplatform.api.modules.shop.CouponRepository couponRepository) {
+            @org.springframework.beans.factory.annotation.Autowired(required = false) com.cakeplatform.api.modules.shop.CouponRepository couponRepository,
+            OrderPaymentLedgerService ledgerService) {
         this.orderRepository = orderRepository;
         this.paymentRepository = paymentRepository;
         this.razorpayService = razorpayService;
         this.notificationService = notificationService;
         this.adminNotificationService = adminNotificationService;
         this.couponRepository = couponRepository;
+        this.ledgerService = ledgerService;
     }
 
     public CustomerPaymentController(
@@ -88,7 +92,7 @@ public class CustomerPaymentController {
             RazorpayService razorpayService,
             NotificationService notificationService,
             com.cakeplatform.api.modules.notification.AdminNotificationService adminNotificationService) {
-        this(orderRepository, paymentRepository, razorpayService, notificationService, adminNotificationService, null);
+        this(orderRepository, paymentRepository, razorpayService, notificationService, adminNotificationService, null, null);
     }
 
     /**
@@ -245,8 +249,24 @@ public class CustomerPaymentController {
         }
         orderRepository.save(order);
 
-        // Record / Update Payment idempotently with unique index race protection
+        // Record / Update Payment idempotently with unique index race protection (legacy compatibility)
         Payment payment = savePaymentRecordIdempotent(order, razorpayPaymentId, razorpayOrderId);
+
+        // Record collection in the immutable retail payment ledger (V60)
+        if (ledgerService != null) {
+            String idempotencyKey = "GATEWAY_VERIFY_" + razorpayPaymentId;
+            ledgerService.recordVerifiedGatewayCollection(
+                    order.getShop().getId(),
+                    order.getId(),
+                    order.getTotalAmount(),
+                    "RAZORPAY",
+                    razorpayOrderId,
+                    razorpayPaymentId,
+                    idempotencyKey,
+                    java.time.Instant.now(),
+                    wasCancelled ? "Verified online payment on cancelled order" : "Customer checkout verified online payment"
+            );
+        }
 
         if (!wasCancelled) {
             // Dispatch Notification to Bakery Owner

@@ -55,6 +55,9 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
                    "ORDER BY to_char(p.created_at, 'YYYY-MM') ASC", nativeQuery = true)
     List<Object[]> getMonthlySubscriptionRevenueSince(@org.springframework.data.repository.query.Param("startDate") java.time.LocalDateTime startDate);
 
+    @Query("SELECT p FROM Payment p JOIN FETCH p.shop WHERE p.shop.id = :shopId AND p.subscription IS NULL AND p.plan IS NULL ORDER BY p.createdAt DESC")
+    List<Payment> findRetailPaymentsByShopId(@Param("shopId") Long shopId);
+
     @Query("SELECT p FROM Payment p " +
            "WHERE (:shopId IS NULL OR p.shop.id = :shopId) " +
            "AND (:status IS NULL OR :status = 'ALL' OR p.status = :status) " +

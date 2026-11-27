@@ -1,0 +1,13 @@
+package com.cakeplatform.api.modules.payment.audit;
+
+public enum LegacyPaymentClassification {
+    VERIFIED_GATEWAY_PAYMENT,
+    LEGACY_COD,
+    LEGACY_MANUAL_PAYMENT,
+    LEGACY_ADVANCE_AMBIGUOUS,
+    PAID_STATUS_UNVERIFIED,
+    UNPAID,
+    CANCELLED_WITH_FINANCIAL_ACTIVITY,
+    DUPLICATE_OR_CONFLICTING_EVIDENCE,
+    INSUFFICIENT_EVIDENCE
+}

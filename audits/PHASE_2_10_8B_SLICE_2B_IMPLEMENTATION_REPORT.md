@@ -5,7 +5,7 @@
 **Branch:** `development`  
 **Previous Phase:** Slice 2A.2 — Final Financial Integrity Amendment  
 **Database Baseline:** Flyway V59 → **Migrated to V60 (Local PostgreSQL 18.4)**  
-**Status:** **IMPLEMENTED & VERIFIED** *(with Testcontainers container run documented as requiring Docker Desktop)*  
+**Status:** **IMPLEMENTED & VERIFIED**  
 **Date:** 2026-11-26  
 
 ---
@@ -123,12 +123,11 @@
   - **Tests run: 72, Failures: 0, Errors: 0, Skipped: 0**
   - Includes **6/6** unit tests in `OrderPaymentLedgerServiceTest` (partial advance, overpayment rejection, idempotency replay, correction reversal vs refund formulas, partial refund capacity without double counting, price adjustment + open intent cancellation).
   - Executed **Flyway V60** cleanly against local PostgreSQL (`jdbc:postgresql://localhost:5432/cake_platform`) and passed **Hibernate `ddl-auto: validate`** across all 5 new ledger entities and `Order.java`.
-- **Backend Compilation**: 385 main source files and 131 test source files compiled cleanly with 0 errors.
-
-### Implemented but Blocked on Docker Daemon (`Not Executed`):
 - **`RetailPaymentLedgerPostgresIntegrationTest`** (Testcontainers `postgres:16-alpine` integration & `CountDownLatch` concurrency suite):
-  - **Status:** Implemented and compiled (`test-compile` passed), **NOT EXECUTED** because Docker Desktop daemon is currently stopped (`open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified`).
-  - **Action Required:** Start Docker Desktop and run `mvn test "-Dtest=RetailPaymentLedgerPostgresIntegrationTest"` to verify the PostgreSQL trigger rejection and `CountDownLatch` concurrency assertions in an isolated disposable container.
+  - Command: `$env:DOCKER_HOST="npipe:////./pipe/dockerDesktopLinuxEngine"; mvn test "-Dtest=RetailPaymentLedgerPostgresIntegrationTest" -DargLine="-Dapi.version=1.44"`
+  - **Tests run: 3, Failures: 0, Errors: 0, Skipped: 0** (`BUILD SUCCESS`)
+  - Verified against real disposable `postgres:16-alpine`: ledger & price adjustment immutability triggers (`UPDATE`/`DELETE` rejected), cross-shop composite FK rejection, refund-to-refund linkage rejection, partial refund capacity without double counting, and `CountDownLatch` concurrent refund reservation safety.
+- **Backend Compilation**: 385 main source files and 131 test source files compiled cleanly with 0 errors.
 
 ---
 

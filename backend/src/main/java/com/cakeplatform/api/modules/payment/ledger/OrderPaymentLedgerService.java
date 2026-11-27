@@ -2,6 +2,7 @@ package com.cakeplatform.api.modules.payment.ledger;
 
 import com.cakeplatform.api.modules.order.Order;
 import com.cakeplatform.api.modules.order.OrderRepository;
+import com.cakeplatform.api.modules.payment.audit.backfill.BackfillExecutionGate;
 import com.cakeplatform.api.modules.user.User;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -39,6 +40,8 @@ public class OrderPaymentLedgerService {
     private final OrderPaymentReconciliationRepository reconciliationRepository;
     private final OrderPriceAdjustmentRepository priceAdjustmentRepository;
     private final OrderPaymentIntentRepository intentRepository;
+    /** [2C-4.2 H-2] Gate injected to enforce execution safety at the ledger write level. */
+    private final BackfillExecutionGate backfillExecutionGate;
 
     /**
      * Record an offline/manual collection (CASH, MANUAL_UPI, CARD_POS).
@@ -111,6 +114,7 @@ public class OrderPaymentLedgerService {
         return saved;
     }
 
+
     /**
      * Record a correction reversal (cashier mistake contra-entry) against an original manual collection.
      * Does NOT count as a customer refund (R_settled), but reduces C_settled and consumes collection capacity.
@@ -175,6 +179,7 @@ public class OrderPaymentLedgerService {
         return saved;
     }
 
+
     /**
      * Create an approved refund obligation against a specific original collection.
      * Reserves capacity without double-counting when executed.
@@ -235,6 +240,7 @@ public class OrderPaymentLedgerService {
         recomputeAndPersistFinancialStatus(order);
         return saved;
     }
+
 
     /**
      * Execute a full or partial refund against an approved refund request.
@@ -334,6 +340,7 @@ public class OrderPaymentLedgerService {
         return saved;
     }
 
+
     /**
      * Cancel an unexecuted or failed refund request, releasing its reserved collection capacity.
      */
@@ -351,6 +358,7 @@ public class OrderPaymentLedgerService {
         recomputeAndPersistFinancialStatus(order);
         return saved;
     }
+
 
     /**
      * Create a sequential immutable commercial price adjustment and update orders.total_amount.
@@ -505,6 +513,170 @@ public class OrderPaymentLedgerService {
                 .hasDiscrepancy(unresolvedDiscrepancy)
                 .financialStatus(projectedStatus)
                 .build();
+    }
+
+    /**
+     * Record a verified live online gateway collection (e.g., Razorpay customer checkout verification).
+     * Enforces canonical order lock, positive normalized amount, idempotency by idempotencyKey,
+     * unique gateway transaction constraint protection, immutable transaction recording with
+     * provenance VERIFIED_GATEWAY, reconciliation record generation, and real-time financial_status
+     * projection update.
+     *
+     * If the order was CANCELLED prior to collection verification, the payment is still recorded
+     * in the immutable ledger (protecting customer funds auditability), but marked with DISCREPANCY
+     * in the reconciliation ledger, which automatically projects the order's financial_status to
+     * RECONCILIATION_REQUIRED.
+     */
+    @Transactional
+    public OrderPaymentTransaction recordVerifiedGatewayCollection(
+            Long shopId,
+            Long orderId,
+            BigDecimal rawAmount,
+            String gatewayProvider,
+            String gatewayOrderId,
+            String gatewayPaymentId,
+            String idempotencyKey,
+            Instant effectiveAt,
+            String notes) {
+
+        validateIdempotencyKey(idempotencyKey);
+        Optional<OrderPaymentTransaction> existingByKey = transactionRepository.findByIdempotencyKey(idempotencyKey);
+        if (existingByKey.isPresent()) {
+            return existingByKey.get();
+        }
+
+        String provider = (gatewayProvider != null && !gatewayProvider.isBlank())
+                ? gatewayProvider.trim().toUpperCase()
+                : "RAZORPAY";
+
+        if (gatewayPaymentId != null && !gatewayPaymentId.isBlank()) {
+            Optional<OrderPaymentTransaction> existingByPaymentId =
+                    transactionRepository.findByGatewayProviderAndGatewayPaymentIdAndEntryType(provider, gatewayPaymentId.trim(), "COLLECTION");
+            if (existingByPaymentId.isPresent()) {
+                return existingByPaymentId.get();
+            }
+        }
+
+        BigDecimal amount = normalizePositiveMoney(rawAmount, "Gateway collection amount");
+        Order order = lockOrder(orderId, shopId);
+        boolean wasCancelled = "CANCELLED".equalsIgnoreCase(order.getOrderStatus());
+
+        OrderFinancialSummary summary = computeSummaryInternal(order);
+        if (amount.compareTo(summary.getOutstandingBalance()) > 0) {
+            throw new IllegalArgumentException(String.format(
+                    "Gateway collection amount ₹%s exceeds remaining outstanding balance ₹%s",
+                    amount, summary.getOutstandingBalance()));
+        }
+
+        OrderPaymentTransaction tx = new OrderPaymentTransaction();
+        tx.setTransactionRef("TXN-" + UUID.randomUUID().toString().substring(0, 12).toUpperCase());
+        tx.setOrder(order);
+        tx.setShop(order.getShop());
+        tx.setAmount(amount);
+        tx.setCurrency("INR");
+        tx.setEntryType("COLLECTION");
+        tx.setPaymentMethod("ONLINE_GATEWAY");
+        tx.setCollectionPurpose("FULL_OR_BALANCE");
+        tx.setGatewayProvider(provider);
+        tx.setGatewayOrderId(gatewayOrderId != null ? gatewayOrderId.trim() : null);
+        tx.setGatewayPaymentId(gatewayPaymentId != null ? gatewayPaymentId.trim() : null);
+        tx.setIdempotencyKey(idempotencyKey);
+        tx.setProvenance("VERIFIED_GATEWAY");
+        tx.setEffectiveAt(effectiveAt != null ? effectiveAt : Instant.now());
+        tx.setNotes(notes);
+
+        OrderPaymentTransaction saved = transactionRepository.saveAndFlush(tx);
+
+        OrderPaymentReconciliation rec = new OrderPaymentReconciliation();
+        rec.setTransactionId(saved.getId());
+        rec.setOrder(order);
+        rec.setShop(order.getShop());
+        if (wasCancelled) {
+            rec.setStatus("DISCREPANCY");
+            rec.setDiscrepancyReason("Payment captured on previously cancelled order; requires review/refund");
+        } else {
+            rec.setStatus("MATCHED");
+        }
+        reconciliationRepository.save(rec);
+
+        recomputeAndPersistFinancialStatus(order);
+        return saved;
+    }
+
+    /**
+     * Controlled Slice 2C-3 backfill write path for verified legacy gateway collections.
+     * Enforces canonical order lock, existing-ledger check, idempotency key, immutable transaction,
+     * MATCHED reconciliation record, and financial_status projection update atomically.
+     */
+    @Transactional
+    public OrderPaymentTransaction recordBackfillVerifiedGatewayCollection(
+            Long shopId,
+            Long orderId,
+            BigDecimal rawAmount,
+            String gatewayProvider,
+            String gatewayOrderId,
+            String gatewayPaymentId,
+            String idempotencyKey,
+            Instant effectiveAt,
+            String notes) {
+
+        validateIdempotencyKey(idempotencyKey);
+        // [2C-4.2 H-2] Enforce execution gate at ledger level.
+        // Prevents any caller — including direct Spring bean injection — from writing
+        // backfill ledger entries without passing the BackfillExecutionGate safety checks.
+        backfillExecutionGate.assertExecutionPermitted();
+        Optional<OrderPaymentTransaction> existingByKey = transactionRepository.findByIdempotencyKey(idempotencyKey);
+        if (existingByKey.isPresent()) {
+            return existingByKey.get();
+        }
+
+        BigDecimal amount = normalizePositiveMoney(rawAmount, "Backfill collection amount");
+        Order order = lockOrder(orderId, shopId);
+        if ("CANCELLED".equalsIgnoreCase(order.getOrderStatus())) {
+            throw new IllegalStateException("Cannot backfill collection on a cancelled order");
+        }
+
+        List<OrderPaymentTransaction> existingForOrder =
+                transactionRepository.findByOrderIdAndShopIdOrderByEffectiveAtAscIdAsc(orderId, shopId);
+        if (!existingForOrder.isEmpty()) {
+            throw new IllegalStateException("Order already has existing ledger transaction(s); backfill aborted");
+        }
+
+        OrderFinancialSummary summary = computeSummaryInternal(order);
+        if (amount.compareTo(summary.getOutstandingBalance()) > 0) {
+            throw new IllegalArgumentException(String.format(
+                    "Backfill amount ₹%s exceeds remaining outstanding balance ₹%s",
+                    amount, summary.getOutstandingBalance()));
+        }
+
+        OrderPaymentTransaction tx = new OrderPaymentTransaction();
+        tx.setTransactionRef("TXN-" + UUID.randomUUID().toString().substring(0, 12).toUpperCase());
+        tx.setOrder(order);
+        tx.setShop(order.getShop());
+        tx.setAmount(amount);
+        tx.setCurrency("INR");
+        tx.setEntryType("COLLECTION");
+        tx.setPaymentMethod("ONLINE_GATEWAY");
+        tx.setCollectionPurpose("FULL_OR_BALANCE");
+        tx.setGatewayProvider(gatewayProvider != null ? gatewayProvider.trim().toUpperCase() : "RAZORPAY");
+        tx.setGatewayOrderId(gatewayOrderId);
+        tx.setGatewayPaymentId(gatewayPaymentId);
+        tx.setIdempotencyKey(idempotencyKey);
+        tx.setProvenance("LEGACY_VERIFIED_GATEWAY");
+        tx.setEffectiveAt(effectiveAt != null ? effectiveAt : Instant.now());
+        tx.setNotes(notes);
+
+        OrderPaymentTransaction saved = transactionRepository.saveAndFlush(tx);
+
+        OrderPaymentReconciliation rec = new OrderPaymentReconciliation();
+        rec.setTransactionId(saved.getId());
+        rec.setOrder(order);
+        rec.setShop(order.getShop());
+        rec.setStatus("MATCHED");
+        reconciliationRepository.save(rec);
+
+        recomputeAndPersistFinancialStatus(order);
+        return saved;
     }
 
     @Transactional
