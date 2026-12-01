@@ -39,6 +39,7 @@ public class RedisRateLimitBackend implements RateLimitBackend {
                     .build();
 
             Bucket bucket = proxyManager.builder().build(key, () -> config);
+            
             ConsumptionProbe probe = bucket.tryConsumeAndReturnRemaining(1);
             if (probe.isConsumed()) {
                 return RateLimitDecision.allow(probe.getRemainingTokens());
