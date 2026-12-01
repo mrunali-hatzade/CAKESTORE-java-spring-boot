@@ -1151,6 +1151,7 @@ public class PhaseGCommunicationTest {
         order.setOrderNumber("ORD-7777");
         order.setShop(testShop);
         order.setPaymentStatus("PENDING");
+        order.setTransactionId("order_123");
         order.setTotalAmount(java.math.BigDecimal.valueOf(850.00));
         when(orderRepo.findByOrderNumber("ORD-7777")).thenReturn(Optional.of(order));
         when(payRepo.save(any())).thenAnswer(inv -> {

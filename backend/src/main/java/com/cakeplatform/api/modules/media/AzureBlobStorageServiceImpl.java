@@ -126,19 +126,13 @@ public class AzureBlobStorageServiceImpl implements StorageService {
 
         try {
             boolean isPrivate = isPrivate(subDirectory);
-            BlobContainerClient containerClient = isPrivate ? privateBlobContainerClient : publicBlobContainerClient;
-            BlockBlobClient blockBlobClient = containerClient.getBlobClient(blobPath).getBlockBlobClient();
-            
             BlobHttpHeaders headers = new BlobHttpHeaders().setContentType(file.getContentType());
             
             if (isPrivate) {
                 headers.setCacheControl("no-cache, no-store, must-revalidate");
             }
             
-            blockBlobClient.upload(file.getInputStream(), file.getSize(), true);
-            blockBlobClient.setHttpHeaders(headers);
-
-            return blockBlobClient.getBlobUrl();
+            return uploadToContainer(isPrivate, blobPath, file.getInputStream(), file.getSize(), headers);
         } catch (IOException e) {
             throw new RuntimeException("Could not store file to Azure Blob Storage. Please try again!", e);
         }
@@ -158,14 +152,14 @@ public class AzureBlobStorageServiceImpl implements StorageService {
             String publicPathMarker = "/" + publicContainerName + "/";
             String privatePathMarker = "/" + privateContainerName + "/";
             
-            BlobContainerClient containerClient;
+            boolean isPrivate;
             String pathMarker;
             
             if (fileUrl.contains(publicPathMarker)) {
-                containerClient = publicBlobContainerClient;
+                isPrivate = false;
                 pathMarker = publicPathMarker;
             } else if (fileUrl.contains(privatePathMarker)) {
-                containerClient = privateBlobContainerClient;
+                isPrivate = true;
                 pathMarker = privatePathMarker;
             } else {
                 return false;
@@ -180,7 +174,7 @@ public class AzureBlobStorageServiceImpl implements StorageService {
                 blobPath = blobPath.substring(0, blobPath.indexOf("?"));
             }
             
-            containerClient.getBlobClient(blobPath).deleteIfExists();
+            deleteFromContainer(isPrivate, blobPath);
             return true;
         } catch (Exception e) {
             log.error("Failed to delete blob {}: {}", fileUrl, e.getMessage());
@@ -220,14 +214,30 @@ public class AzureBlobStorageServiceImpl implements StorageService {
             BlobServiceSasSignatureValues sasValues = new BlobServiceSasSignatureValues(keyExpiry, sasPermission)
                     .setProtocol(SasProtocol.HTTPS_ONLY); // Enforce HTTPS
             
-            BlockBlobClient blobClient = privateBlobContainerClient.getBlobClient(blobPath).getBlockBlobClient();
-            String sasToken = blobClient.generateUserDelegationSas(sasValues, userDelegationKey);
-            
-            return blobClient.getBlobUrl() + "?" + sasToken;
+            return generatePrivateBlobSasUrl(blobPath, sasValues, userDelegationKey);
         } catch (Exception e) {
             log.error("Failed to generate SAS for blob {}: {}", fileUrl, e.getMessage());
             return fileUrl;
         }
+    }
+
+    protected String uploadToContainer(boolean isPrivate, String blobPath, java.io.InputStream data, long size, BlobHttpHeaders headers) {
+        BlobContainerClient containerClient = isPrivate ? privateBlobContainerClient : publicBlobContainerClient;
+        BlockBlobClient blockBlobClient = containerClient.getBlobClient(blobPath).getBlockBlobClient();
+        blockBlobClient.upload(data, size, true);
+        blockBlobClient.setHttpHeaders(headers);
+        return blockBlobClient.getBlobUrl();
+    }
+
+    protected void deleteFromContainer(boolean isPrivate, String blobPath) {
+        BlobContainerClient containerClient = isPrivate ? privateBlobContainerClient : publicBlobContainerClient;
+        containerClient.getBlobClient(blobPath).deleteIfExists();
+    }
+
+    protected String generatePrivateBlobSasUrl(String blobPath, BlobServiceSasSignatureValues sasValues, UserDelegationKey userDelegationKey) {
+        BlockBlobClient blobClient = privateBlobContainerClient.getBlobClient(blobPath).getBlockBlobClient();
+        String sasToken = blobClient.generateUserDelegationSas(sasValues, userDelegationKey);
+        return blobClient.getBlobUrl() + "?" + sasToken;
     }
 
     protected UserDelegationKey fetchUserDelegationKey(OffsetDateTime keyStart, OffsetDateTime keyExpiry) {

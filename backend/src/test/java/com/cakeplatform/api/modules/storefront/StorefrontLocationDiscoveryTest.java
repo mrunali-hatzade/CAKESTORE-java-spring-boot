@@ -171,7 +171,8 @@ public class StorefrontLocationDiscoveryTest {
         ArgumentCaptor<Double> maxLatCaptor = ArgumentCaptor.forClass(Double.class);
         verify(shopRepository).findNearbyActiveShopsOrderByDistance(
                 eq(18.5204), eq(73.8567), minLatCaptor.capture(), maxLatCaptor.capture(),
-                anyDouble(), anyDouble(), eq(10.0), any(), any(), any(), any(), any(), any(), any(), anyInt(), anyInt()
+                anyDouble(), anyDouble(), eq(10.0), any(), any(), any(), any(), any(), any(), any(),
+                anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean(), anyInt(), anyInt()
         );
         assertTrue(minLatCaptor.getValue() < 18.5204);
         assertTrue(maxLatCaptor.getValue() > 18.5204);
@@ -242,7 +243,7 @@ public class StorefrontLocationDiscoveryTest {
 
         // Verify ZERO per-shop repository calls were made
         verifyNoInteractions(shopBannerRepository);
-        verifyNoInteractions(shopBusinessHoursRepository);
+        verify(shopBusinessHoursRepository).findByShopIdIn(anyList());
         verifyNoInteractions(shopDeliveryConfigRepository);
         verifyNoInteractions(shopStorefrontSettingsRepository);
         verifyNoInteractions(shopCustomFormFieldRepository);

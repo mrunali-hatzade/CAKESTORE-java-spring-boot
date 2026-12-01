@@ -187,7 +187,7 @@ public class CustomCakeOrderLifecycleSyncTest {
         standaloneOrder.setShop(testShop);
         standaloneOrder.setCustomerName("Standard Customer");
         standaloneOrder.setOrderStatus("NEW");
-        standaloneOrder.setOrderNumber("ORD-STANDALONE");
+        standaloneOrder.setOrderNumber("ORD-STANDALONE-" + java.util.UUID.randomUUID().toString().substring(0, 8));
         standaloneOrder.setSubtotal(BigDecimal.valueOf(500));
         standaloneOrder.setTotalAmount(BigDecimal.valueOf(500));
         standaloneOrder.setPaymentStatus("PENDING");
@@ -235,11 +235,12 @@ public class CustomCakeOrderLifecycleSyncTest {
     @Test
     void shouldPreserveTenantIsolationOnSync() {
         // Given
+        String uniqB = java.util.UUID.randomUUID().toString().replace("-", "");
         User ownerB = new User();
         ownerB.setFullName("Owner B");
-        ownerB.setEmail("ownerb_cakesync_" + System.currentTimeMillis() + "@example.com");
+        ownerB.setEmail("ownerb_cakesync_" + uniqB + "@example.com");
         ownerB.setPasswordHash("password123");
-        ownerB.setMobile("88" + (System.currentTimeMillis() % 100000000L));
+        ownerB.setMobile("88" + String.format("%08d", Math.abs(uniqB.hashCode()) % 100000000));
         ownerB.setRole(UserRole.SHOP_OWNER);
         ownerB = userRepository.save(ownerB);
 
@@ -261,7 +262,7 @@ public class CustomCakeOrderLifecycleSyncTest {
         orderB.setShop(shopB);
         orderB.setCustomerName("Customer B");
         orderB.setOrderStatus("NEW");
-        orderB.setOrderNumber("ORD-SHOP-B");
+        orderB.setOrderNumber("ORD-SHOP-B-" + uniqB.substring(0, 8));
         orderB.setSubtotal(BigDecimal.valueOf(500));
         orderB.setTotalAmount(BigDecimal.valueOf(500));
         orderB.setPaymentStatus("PENDING");

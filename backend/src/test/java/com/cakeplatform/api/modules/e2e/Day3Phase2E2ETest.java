@@ -48,6 +48,7 @@ public class Day3Phase2E2ETest {
     @Mock private SubscriptionRepository subscriptionRepository;
     @Mock private UserRepository userRepository;
     @Mock private ShopDeliveryConfigRepository shopDeliveryConfigRepository;
+    @Mock private com.cakeplatform.api.modules.shop.ShopDeliverySlotRepository deliverySlotRepository;
     
     @InjectMocks
     private CustomerStorefrontService customerStorefrontService;
@@ -139,6 +140,15 @@ public class Day3Phase2E2ETest {
         request.setCustomerName("Alice");
         request.setDeliveryAddress("Flat 101, MG Road, Pune");
         request.setDeliveryDate(LocalDate.now().plusDays(1));
+        request.setDeliverySlotId(10L);
+        com.cakeplatform.api.modules.shop.ShopDeliverySlot slot = new com.cakeplatform.api.modules.shop.ShopDeliverySlot();
+        slot.setId(10L);
+        slot.setDayOfWeek("EVERYDAY");
+        slot.setIsActive(true);
+        slot.setMaxOrders(10);
+        slot.setStartTime(java.time.LocalTime.of(10, 0));
+        slot.setEndTime(java.time.LocalTime.of(12, 0));
+        when(deliverySlotRepository.findByIdAndShopIdWithLock(eq(10L), anyLong())).thenReturn(Optional.of(slot));
         request.setPaymentMethod("COD");
         
         StorefrontOrderItem item = new StorefrontOrderItem();
@@ -163,6 +173,15 @@ public class Day3Phase2E2ETest {
         request.setCustomerName("Bob");
         request.setDeliveryAddress("Flat 202, FC Road, Pune");
         request.setDeliveryDate(LocalDate.now().plusDays(1));
+        request.setDeliverySlotId(10L);
+        com.cakeplatform.api.modules.shop.ShopDeliverySlot slot = new com.cakeplatform.api.modules.shop.ShopDeliverySlot();
+        slot.setId(10L);
+        slot.setDayOfWeek("EVERYDAY");
+        slot.setIsActive(true);
+        slot.setMaxOrders(10);
+        slot.setStartTime(java.time.LocalTime.of(10, 0));
+        slot.setEndTime(java.time.LocalTime.of(12, 0));
+        when(deliverySlotRepository.findByIdAndShopIdWithLock(eq(10L), anyLong())).thenReturn(Optional.of(slot));
         
         StorefrontOrderItem item = new StorefrontOrderItem();
         item.setProductId(10L); // Product 10 belongs to Shop 1

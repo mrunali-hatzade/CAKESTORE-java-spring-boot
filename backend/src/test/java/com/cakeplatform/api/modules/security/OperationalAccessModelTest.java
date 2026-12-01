@@ -311,10 +311,12 @@ public class OperationalAccessModelTest {
         if (order.getTotalAmount() == null || order.getTotalAmount().compareTo(BigDecimal.ZERO) <= 0) {
             order.setTotalAmount(BigDecimal.valueOf(500));
         }
-        var summary = mock(com.cakeplatform.api.modules.payment.ledger.OrderPaymentLedgerService.OrderFinancialSummary.class);
-        when(summary.getOutstandingBalance()).thenReturn(BigDecimal.valueOf(500));
+        var summary = com.cakeplatform.api.modules.payment.ledger.OrderFinancialSummary.builder()
+                .outstandingBalance(BigDecimal.valueOf(500))
+                .financialStatus("UNPAID")
+                .build();
         var tx = new com.cakeplatform.api.modules.payment.ledger.OrderPaymentTransaction();
-        tx.setTransactionRef("TXN-1001");
+        tx.setTransactionRef("Cash on Delivery Collected");
         when(ledgerService.computeSummaryInternal(order)).thenReturn(summary);
         when(ledgerService.recordManualCollection(anyLong(), anyLong(), any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(tx);
         when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
@@ -359,7 +361,7 @@ public class OperationalAccessModelTest {
 
         Order refundedOrder = new Order();
         refundedOrder.setId(1003L);
-        refundedOrder.setOrderStatus("CANCELLED");
+        refundedOrder.setOrderStatus("DELIVERED");
         refundedOrder.setPaymentStatus("REFUNDED");
 
         when(orderRepository.findByIdAndShopIdWithLock(1003L, 101L)).thenReturn(Optional.of(refundedOrder));
