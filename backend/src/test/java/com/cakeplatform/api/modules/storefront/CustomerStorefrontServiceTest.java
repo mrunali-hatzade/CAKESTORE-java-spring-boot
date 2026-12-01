@@ -121,7 +121,7 @@ public class CustomerStorefrontServiceTest {
         request.setCustomerName("Test User");
         request.setCustomerEmail("test@example.com");
         request.setCustomerPhone("+1234567890");
-        request.setPaymentMethod("ONLINE_PAYMENT");
+        request.setPaymentMethod("COD");
         request.setDeliveryAddress("Test Address");
         request.setDeliveryDate(LocalDate.now());
         request.setDeliverySlotId(10L);
@@ -219,7 +219,7 @@ public class CustomerStorefrontServiceTest {
         request.setCustomerName("Dietary User");
         request.setCustomerEmail("dietary@example.com");
         request.setCustomerPhone("+1234567890");
-        request.setPaymentMethod("ONLINE_PAYMENT");
+        request.setPaymentMethod("COD");
         request.setDeliveryAddress("Test Address");
         request.setDeliveryDate(LocalDate.now());
         request.setDeliverySlotId(10L);

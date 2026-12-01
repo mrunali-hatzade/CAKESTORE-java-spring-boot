@@ -58,18 +58,14 @@ public class CustomCakeOrderLifecycleSyncTest {
 
     @BeforeEach
     void setUp() {
-        // Clean up
-        customCakeRequestRepository.deleteAll();
-        orderRepository.deleteAll();
-        shopRepository.deleteAll();
-        userRepository.deleteAll();
+        String uniq = java.util.UUID.randomUUID().toString().replace("-", "");
 
         // Create owner
         testOwner = new User();
         testOwner.setFullName("Test Owner");
-        testOwner.setEmail("owner_cakesync_" + System.currentTimeMillis() + "@example.com");
+        testOwner.setEmail("owner_cakesync_" + uniq + "@example.com");
         testOwner.setPasswordHash("password123");
-        testOwner.setMobile("99" + (System.currentTimeMillis() % 100000000L));
+        testOwner.setMobile("99" + String.format("%08d", Math.abs(uniq.hashCode()) % 100000000));
         testOwner.setRole(UserRole.SHOP_OWNER);
         testOwner = userRepository.save(testOwner);
 

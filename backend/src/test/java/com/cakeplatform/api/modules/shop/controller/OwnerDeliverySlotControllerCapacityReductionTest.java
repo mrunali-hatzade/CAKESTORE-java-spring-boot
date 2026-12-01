@@ -61,12 +61,6 @@ class OwnerDeliverySlotControllerCapacityReductionTest {
 
     @BeforeEach
     void setUp() {
-        // Clean up any lingering data from previous tests
-        orderRepository.deleteAll();
-        slotRepository.deleteAll();
-        shopRepository.deleteAll();
-        userRepository.deleteAll();
-        
         owner = new User();
         owner.setEmail("owner" + java.util.UUID.randomUUID().toString() + "@cake.com");
         owner.setRole(UserRole.SHOP_OWNER);

@@ -213,7 +213,7 @@ public class AzureBlobStorageServiceImpl implements StorageService {
             OffsetDateTime keyStart = OffsetDateTime.now().minusMinutes(5);
             OffsetDateTime keyExpiry = OffsetDateTime.now().plusMinutes(15); // Short lived (15 mins)
             
-            UserDelegationKey userDelegationKey = blobServiceClient.getUserDelegationKey(keyStart, keyExpiry);
+            UserDelegationKey userDelegationKey = fetchUserDelegationKey(keyStart, keyExpiry);
             
             BlobSasPermission sasPermission = new BlobSasPermission().setReadPermission(true);
             
@@ -228,5 +228,9 @@ public class AzureBlobStorageServiceImpl implements StorageService {
             log.error("Failed to generate SAS for blob {}: {}", fileUrl, e.getMessage());
             return fileUrl;
         }
+    }
+
+    protected UserDelegationKey fetchUserDelegationKey(OffsetDateTime keyStart, OffsetDateTime keyExpiry) {
+        return blobServiceClient.getUserDelegationKey(keyStart, keyExpiry);
     }
 }

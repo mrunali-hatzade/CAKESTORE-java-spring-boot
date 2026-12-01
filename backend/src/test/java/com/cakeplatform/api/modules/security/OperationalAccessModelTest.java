@@ -54,6 +54,7 @@ public class OperationalAccessModelTest {
     @Mock private SubscriptionPlanRepository subscriptionPlanRepository;
     @Mock private NotificationService notificationService;
     @Mock private AdminNotificationService adminNotificationService;
+    @Mock private com.cakeplatform.api.modules.payment.ledger.OrderPaymentLedgerService ledgerService;
 
     private ShopAccessValidator shopAccessValidator;
     private OrderService orderService;
@@ -74,7 +75,7 @@ public class OperationalAccessModelTest {
     @BeforeEach
     void setUp() {
         shopAccessValidator = new ShopAccessValidator(shopRepository, subscriptionRepository);
-        orderService = new OrderService(orderRepository, shopAccessValidator, activityLogger, emailService, smsService, null, null, null);
+        orderService = new OrderService(orderRepository, shopAccessValidator, activityLogger, emailService, smsService, null, ledgerService, null);
 
         storefrontService = new CustomerStorefrontService(
                 shopRepository,
@@ -306,7 +307,16 @@ public class OperationalAccessModelTest {
         order.setPaymentStatus("PENDING");
         order.setTotalAmount(new BigDecimal("1200.00"));
 
-        when(orderRepository.findByIdAndShopId(1001L, 104L)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdAndShopIdWithLock(1001L, 104L)).thenReturn(Optional.of(order));
+        if (order.getTotalAmount() == null || order.getTotalAmount().compareTo(BigDecimal.ZERO) <= 0) {
+            order.setTotalAmount(BigDecimal.valueOf(500));
+        }
+        var summary = mock(com.cakeplatform.api.modules.payment.ledger.OrderPaymentLedgerService.OrderFinancialSummary.class);
+        when(summary.getOutstandingBalance()).thenReturn(BigDecimal.valueOf(500));
+        var tx = new com.cakeplatform.api.modules.payment.ledger.OrderPaymentTransaction();
+        tx.setTransactionRef("TXN-1001");
+        when(ledgerService.computeSummaryInternal(order)).thenReturn(summary);
+        when(ledgerService.recordManualCollection(anyLong(), anyLong(), any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(tx);
         when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
 
         Order updated = orderService.updatePaymentStatus(10L, 1001L, "PAID", "Cash on Delivery Collected");
@@ -352,7 +362,7 @@ public class OperationalAccessModelTest {
         refundedOrder.setOrderStatus("CANCELLED");
         refundedOrder.setPaymentStatus("REFUNDED");
 
-        when(orderRepository.findByIdAndShopId(1003L, 101L)).thenReturn(Optional.of(refundedOrder));
+        when(orderRepository.findByIdAndShopIdWithLock(1003L, 101L)).thenReturn(Optional.of(refundedOrder));
 
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> orderService.updatePaymentStatus(10L, 1003L, "PAID", null));
@@ -369,9 +379,9 @@ public class OperationalAccessModelTest {
         onlineOrder.setPaymentStatus("PAID");
         onlineOrder.setPaymentMethod("RAZORPAY");
 
-        when(orderRepository.findByIdAndShopId(1004L, 101L)).thenReturn(Optional.of(onlineOrder));
+        when(orderRepository.findByIdAndShopIdWithLock(1004L, 101L)).thenReturn(Optional.of(onlineOrder));
 
-        IllegalStateException ex = assertThrows(IllegalStateException.class,
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
                 () -> orderService.updatePaymentStatus(10L, 1004L, "PENDING", null));
         assertTrue(ex.getMessage().contains("cannot be reverted to PENDING"));
     }

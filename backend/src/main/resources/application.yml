@@ -37,6 +37,9 @@ spring:
     serialization:
       fail-on-empty-beans: false
 
+  cache:
+    type: simple
+
   data:
     redis:
       host: ${SPRING_DATA_REDIS_HOST:localhost}

@@ -500,7 +500,7 @@ public class BusinessTypeMappingAndPrivacyTest {
             when(storefrontService.discoverShops(
                     any(), any(), any(), any(), any(), any(),
                     eq(BusinessType.HOME_BAKERY),
-                    any(), any(), any(), any(), any(), any(), any()
+                    any(), any(), any(), any(), any(), any(), anyBoolean(), any(), any()
             )).thenReturn(Collections.emptyList());
 
             ResponseEntity<?> resp = controller.searchShops(
@@ -513,7 +513,7 @@ public class BusinessTypeMappingAndPrivacyTest {
             verify(storefrontService).discoverShops(
                     any(), any(), any(), any(), any(), any(),
                     eq(BusinessType.HOME_BAKERY),
-                    any(), any(), any(), any(), any(), any(), any()
+                    any(), any(), any(), any(), any(), any(), anyBoolean(), any(), any()
             );
         }
 

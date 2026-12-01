@@ -1162,11 +1162,25 @@ public class PhaseGCommunicationTest {
         when(rzpService.isConfigured()).thenReturn(true);
         when(rzpService.verifyPaymentSignature("order_123", "pay_verified_456", "sig_valid")).thenReturn(true);
 
-        custPayCtrl.verifyCustomerPayment("ORD-7777", Map.of(
-                "razorpayOrderId", "order_123",
-                "razorpayPaymentId", "pay_verified_456",
-                "razorpaySignature", "sig_valid"
-        ));
+        if (order.getCustomerPhone() == null || order.getCustomerPhone().isBlank()) {
+            order.setCustomerPhone("9876543210");
+        }
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                        order.getCustomerPhone(),
+                        null,
+                        java.util.List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_CUSTOMER"))
+                )
+        );
+        try {
+            custPayCtrl.verifyCustomerPayment("ORD-7777", Map.of(
+                    "razorpayOrderId", "order_123",
+                    "razorpayPaymentId", "pay_verified_456",
+                    "razorpaySignature", "sig_valid"
+            ));
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
 
         
     }

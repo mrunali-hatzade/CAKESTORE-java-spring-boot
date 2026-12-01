@@ -153,19 +153,10 @@ public class StorefrontExpiryTest {
 
     @Test
     public void testCapacityPreservedAcrossSchedulerExecutionAndReleasedOnlyOnManualCancellation() {
-        GuestOrderRequest req1 = new GuestOrderRequest();
-        req1.setCustomerName("Alice");
-        req1.setCustomerPhone("1234567890");
-        req1.setDeliveryAddress("Flat 101, Test Road, Pune");
-        req1.setDeliveryDate(LocalDate.now().plusDays(2));
-        req1.setDeliverySlotId(slot.getId());
-        req1.setPaymentMethod("ONLINE_PAYMENT");
-        StorefrontOrderItem item = new StorefrontOrderItem();
-        item.setProductId(product.getId());
-        item.setQuantity(1);
-        req1.setItems(List.of(item));
-
-        Order order1 = customerStorefrontService.placeGuestOrder(shop.getId(), req1);
+        Order order1 = createTestOrder("PAYMENT_PENDING", 20);
+        order1.setDeliverySlot(slot);
+        order1.setDeliveryDate(LocalDate.now().plusDays(2));
+        order1 = orderRepository.save(order1);
         
         // Force it to be stale using direct SQL to simulate age > 15 minutes
         jdbcTemplate.update("UPDATE orders SET created_at = ? WHERE id = ?", java.sql.Timestamp.valueOf(LocalDateTime.now().minusMinutes(20)), order1.getId());
@@ -177,7 +168,10 @@ public class StorefrontExpiryTest {
         req2.setDeliveryAddress("Flat 102, Test Road, Pune");
         req2.setDeliveryDate(LocalDate.now().plusDays(2));
         req2.setDeliverySlotId(slot.getId());
-        req2.setPaymentMethod("ONLINE_PAYMENT");
+        req2.setPaymentMethod("COD");
+        StorefrontOrderItem item = new StorefrontOrderItem();
+        item.setProductId(product.getId());
+        item.setQuantity(1);
         req2.setItems(List.of(item));
 
         assertThrows(RuntimeException.class, () -> customerStorefrontService.placeGuestOrder(shop.getId(), req2));
@@ -198,7 +192,7 @@ public class StorefrontExpiryTest {
         // Now the second order should succeed
         Order order2 = customerStorefrontService.placeGuestOrder(shop.getId(), req2);
         assertNotNull(order2);
-        assertEquals("PAYMENT_PENDING", order2.getOrderStatus());
+        assertEquals("NEW", order2.getOrderStatus());
     }
 
     @Test

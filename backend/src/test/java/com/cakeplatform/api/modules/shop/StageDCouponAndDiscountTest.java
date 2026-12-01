@@ -45,6 +45,9 @@ public class StageDCouponAndDiscountTest {
     private CouponRepository couponRepository;
     @Mock
     private ShopAccessValidator shopAccessValidator;
+
+    @Mock
+    private com.cakeplatform.api.modules.payment.ledger.OrderPaymentTransactionRepository transactionRepository;
     @Mock
     private OrderRepository orderRepository;
     @Mock
@@ -131,6 +134,7 @@ public class StageDCouponAndDiscountTest {
         );
 
         analyticsService = new AnalyticsService(orderRepository, couponRepository, shopAccessValidator);
+        org.springframework.test.util.ReflectionTestUtils.setField(analyticsService, "transactionRepository", transactionRepository);
     }
 
     // ==========================================

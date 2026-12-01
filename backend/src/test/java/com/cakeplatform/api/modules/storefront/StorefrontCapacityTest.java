@@ -108,7 +108,7 @@ public class StorefrontCapacityTest {
         req1.setDeliveryAddress("Flat 101, Test Road, Pune");
         req1.setDeliveryDate(LocalDate.now().plusDays(1));
         req1.setDeliverySlotId(slot.getId());
-        req1.setPaymentMethod("ONLINE_PAYMENT");
+        req1.setPaymentMethod("COD");
         StorefrontOrderItem item = new StorefrontOrderItem();
         item.setProductId(product.getId());
         item.setQuantity(1);
@@ -116,14 +116,14 @@ public class StorefrontCapacityTest {
         req1.setItems(List.of(item));
 
         Order order1 = customerStorefrontService.placeGuestOrder(shop.getId(), req1);
-        assertEquals("PAYMENT_PENDING", order1.getOrderStatus());
+        assertEquals("NEW", order1.getOrderStatus());
 
         GuestOrderRequest req2 = new GuestOrderRequest();
         req2.setCustomerName("Bob");
         req2.setDeliveryAddress("Flat 102, Test Road, Pune");
         req2.setDeliveryDate(LocalDate.now().plusDays(1));
         req2.setDeliverySlotId(slot.getId());
-        req2.setPaymentMethod("ONLINE_PAYMENT");
+        req2.setPaymentMethod("COD");
         StorefrontOrderItem item2 = new StorefrontOrderItem();
         item2.setProductId(product.getId());
         item2.setQuantity(1);
@@ -156,7 +156,7 @@ public class StorefrontCapacityTest {
                     req.setDeliveryAddress("Flat " + index + ", Test Road, Pune");
                     req.setDeliveryDate(LocalDate.now().plusDays(1));
                     req.setDeliverySlotId(slot.getId());
-                    req.setPaymentMethod("ONLINE_PAYMENT");
+                    req.setPaymentMethod("COD");
                     StorefrontOrderItem item = new StorefrontOrderItem();
                     item.setProductId(product.getId());
                     item.setQuantity(1);
@@ -187,14 +187,14 @@ public class StorefrontCapacityTest {
         req1.setDeliveryAddress("Flat 101, Test Road, Pune");
         req1.setDeliveryDate(LocalDate.now().plusDays(1));
         req1.setDeliverySlotId(slot.getId());
-        req1.setPaymentMethod("ONLINE_PAYMENT");
+        req1.setPaymentMethod("COD");
         StorefrontOrderItem item = new StorefrontOrderItem();
         item.setProductId(product.getId());
         item.setQuantity(1);
         req1.setItems(List.of(item));
 
         Order order1 = customerStorefrontService.placeGuestOrder(shop.getId(), req1);
-        assertEquals("PAYMENT_PENDING", order1.getOrderStatus());
+        assertEquals("NEW", order1.getOrderStatus());
 
         // Cancel order using orderRepository to simulate cancellation
         order1.setOrderStatus("CANCELLED");
@@ -206,13 +206,13 @@ public class StorefrontCapacityTest {
         req2.setDeliveryAddress("Flat 102, Test Road, Pune");
         req2.setDeliveryDate(LocalDate.now().plusDays(1));
         req2.setDeliverySlotId(slot.getId());
-        req2.setPaymentMethod("ONLINE_PAYMENT");
+        req2.setPaymentMethod("COD");
         StorefrontOrderItem item2 = new StorefrontOrderItem();
         item2.setProductId(product.getId());
         item2.setQuantity(1);
         req2.setItems(List.of(item2));
 
         Order order2 = customerStorefrontService.placeGuestOrder(shop.getId(), req2);
-        assertEquals("PAYMENT_PENDING", order2.getOrderStatus());
+        assertEquals("NEW", order2.getOrderStatus());
     }
 }

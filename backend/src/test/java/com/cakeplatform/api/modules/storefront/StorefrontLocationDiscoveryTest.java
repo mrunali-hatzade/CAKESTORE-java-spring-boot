@@ -140,12 +140,14 @@ public class StorefrontLocationDiscoveryTest {
         when(shopRepository.findNearbyActiveShopsOrderByDistance(
                 eq(18.5204), eq(73.8567), anyDouble(), anyDouble(), anyDouble(), anyDouble(),
                 eq(10.0), isNull(), isNull(), isNull(), isNull(), isNull(), isNull(), isNull(),
+                eq(false), eq(false), eq(false), eq(false),
                 eq(20), eq(0)
         )).thenReturn(List.of(mockNearbyShop));
 
         when(shopRepository.countNearbyActiveShops(
                 eq(18.5204), eq(73.8567), anyDouble(), anyDouble(), anyDouble(), anyDouble(),
-                eq(10.0), isNull(), isNull(), isNull(), isNull(), isNull(), isNull(), isNull()
+                eq(10.0), isNull(), isNull(), isNull(), isNull(), isNull(), isNull(), isNull(),
+                eq(false), eq(false), eq(false), eq(false)
         )).thenReturn(1L);
 
         Page<StorefrontShopSummaryDTO> page = storefrontService.discoverShopsPaged(
@@ -180,12 +182,15 @@ public class StorefrontLocationDiscoveryTest {
     void testHierarchySearch_IncludesNullCoordsShops() {
         when(shopRepository.findActiveShopsWithSummaryOrderByRating(
                 eq("Nagpur"), eq("Maharashtra"), isNull(), isNull(), isNull(),
-                isNull(), isNull(), isNull(), eq(20), eq(0)
+                isNull(), isNull(), isNull(),
+                eq(false), eq(false), eq(false), eq(false),
+                eq(20), eq(0)
         )).thenReturn(List.of(mockHierarchyShopNullCoords));
 
         when(shopRepository.countActiveShops(
                 eq("Nagpur"), eq("Maharashtra"), isNull(), isNull(), isNull(),
-                isNull(), isNull(), isNull()
+                isNull(), isNull(), isNull(),
+                eq(false), eq(false), eq(false), eq(false)
         )).thenReturn(1L);
 
         Page<StorefrontShopSummaryDTO> page = storefrontService.discoverShopsPaged(
@@ -209,11 +214,14 @@ public class StorefrontLocationDiscoveryTest {
     @DisplayName("3. Zero N+1 Queries: Exactly 1 data query + 1 count query issued, zero per-shop queries")
     void testZeroNPlusOneQueries() {
         when(shopRepository.findActiveShopsWithSummaryOrderByRating(
-                any(), any(), any(), any(), any(), any(), any(), any(), anyInt(), anyInt()
+                any(), any(), any(), any(), any(), any(), any(), any(),
+                anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean(),
+                anyInt(), anyInt()
         )).thenReturn(List.of(mockNearbyShop, mockHierarchyShopNullCoords));
 
         when(shopRepository.countActiveShops(
-                any(), any(), any(), any(), any(), any(), any(), any()
+                any(), any(), any(), any(), any(), any(), any(), any(),
+                anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean()
         )).thenReturn(2L);
 
         Page<StorefrontShopSummaryDTO> page = storefrontService.discoverShopsPaged(
@@ -224,8 +232,13 @@ public class StorefrontLocationDiscoveryTest {
         assertEquals(2, page.getContent().size());
 
         // Verify exactly 1 data query + 1 count query were called on shopRepository
-        verify(shopRepository, times(1)).findActiveShopsWithSummaryOrderByRating(any(), any(), any(), any(), any(), any(), any(), any(), anyInt(), anyInt());
-        verify(shopRepository, times(1)).countActiveShops(any(), any(), any(), any(), any(), any(), any(), any());
+        verify(shopRepository, times(1)).findActiveShopsWithSummaryOrderByRating(
+                any(), any(), any(), any(), any(), any(), any(), any(),
+                anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean(),
+                anyInt(), anyInt());
+        verify(shopRepository, times(1)).countActiveShops(
+                any(), any(), any(), any(), any(), any(), any(), any(),
+                anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean());
 
         // Verify ZERO per-shop repository calls were made
         verifyNoInteractions(shopBannerRepository);
@@ -272,11 +285,14 @@ public class StorefrontLocationDiscoveryTest {
         CustomerStorefrontController controller = new CustomerStorefrontController(storefrontService);
 
         when(shopRepository.findActiveShopsWithSummaryOrderByRating(
-                any(), any(), any(), any(), any(), any(), any(), any(), anyInt(), anyInt()
+                any(), any(), any(), any(), any(), any(), any(), any(),
+                anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean(),
+                anyInt(), anyInt()
         )).thenReturn(List.of(mockNearbyShop));
 
         when(shopRepository.countActiveShops(
-                any(), any(), any(), any(), any(), any(), any(), any()
+                any(), any(), any(), any(), any(), any(), any(), any(),
+                anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean()
         )).thenReturn(1L);
 
         // When page is specified, controller returns Page

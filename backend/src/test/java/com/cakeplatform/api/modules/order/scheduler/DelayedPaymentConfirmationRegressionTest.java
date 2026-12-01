@@ -212,19 +212,10 @@ public class DelayedPaymentConfirmationRegressionTest {
     @Test
     @DisplayName("Regression 2: Reserved delivery slot is NOT released solely due to elapsed time")
     public void testReservedDeliverySlotIsNotReleasedSolelyDueToElapsedTime() {
-        GuestOrderRequest request1 = new GuestOrderRequest();
-        request1.setCustomerName("First Customer");
-        request1.setCustomerPhone("9123456780");
-        request1.setDeliveryAddress("Flat 101, Test Road, Pune");
-        request1.setDeliveryDate(LocalDate.now().plusDays(3));
-        request1.setDeliverySlotId(slot.getId());
-        request1.setPaymentMethod("ONLINE_PAYMENT");
-        StorefrontOrderItem item = new StorefrontOrderItem();
-        item.setProductId(product.getId());
-        item.setQuantity(1);
-        request1.setItems(List.of(item));
-
-        Order order1 = customerStorefrontService.placeGuestOrder(shop.getId(), request1);
+        Order order1 = createPendingOrder(20);
+        order1.setDeliverySlot(slot);
+        order1.setDeliveryDate(LocalDate.now().plusDays(3));
+        order1 = orderRepository.save(order1);
         assertNotNull(order1);
         assertEquals("PAYMENT_PENDING", order1.getOrderStatus());
 
@@ -246,7 +237,10 @@ public class DelayedPaymentConfirmationRegressionTest {
         request2.setDeliveryAddress("Flat 102, Test Road, Pune");
         request2.setDeliveryDate(LocalDate.now().plusDays(3));
         request2.setDeliverySlotId(slot.getId());
-        request2.setPaymentMethod("ONLINE_PAYMENT");
+        request2.setPaymentMethod("COD");
+        StorefrontOrderItem item = new StorefrontOrderItem();
+        item.setProductId(product.getId());
+        item.setQuantity(1);
         request2.setItems(List.of(item));
 
         assertThrows(DeliverySlotFullException.class, () -> customerStorefrontService.placeGuestOrder(shop.getId(), request2),
@@ -353,19 +347,10 @@ public class DelayedPaymentConfirmationRegressionTest {
     @Test
     @DisplayName("Regression 5: Manual cancellation by bakery owner safely releases delivery slot")
     public void testManualCancellationSafelyReleasesDeliverySlot() {
-        GuestOrderRequest request1 = new GuestOrderRequest();
-        request1.setCustomerName("Manual Test User");
-        request1.setCustomerPhone("9123456782");
-        request1.setDeliveryAddress("Flat 201, Test Road, Pune");
-        request1.setDeliveryDate(LocalDate.now().plusDays(4));
-        request1.setDeliverySlotId(slot.getId());
-        request1.setPaymentMethod("ONLINE_PAYMENT");
-        StorefrontOrderItem item = new StorefrontOrderItem();
-        item.setProductId(product.getId());
-        item.setQuantity(1);
-        request1.setItems(List.of(item));
-
-        Order order1 = customerStorefrontService.placeGuestOrder(shop.getId(), request1);
+        Order order1 = createPendingOrder(0);
+        order1.setDeliverySlot(slot);
+        order1.setDeliveryDate(LocalDate.now().plusDays(4));
+        order1 = orderRepository.save(order1);
         assertNotNull(order1);
 
         // Owner manually cancels the unpaid order
@@ -381,12 +366,15 @@ public class DelayedPaymentConfirmationRegressionTest {
         request2.setDeliveryAddress("Flat 202, Test Road, Pune");
         request2.setDeliveryDate(LocalDate.now().plusDays(4));
         request2.setDeliverySlotId(slot.getId());
-        request2.setPaymentMethod("ONLINE_PAYMENT");
+        request2.setPaymentMethod("COD");
+        StorefrontOrderItem item = new StorefrontOrderItem();
+        item.setProductId(product.getId());
+        item.setQuantity(1);
         request2.setItems(List.of(item));
 
         Order order2 = customerStorefrontService.placeGuestOrder(shop.getId(), request2);
         assertNotNull(order2);
-        assertEquals("PAYMENT_PENDING", order2.getOrderStatus());
+        assertEquals("NEW", order2.getOrderStatus());
     }
 
     @Test

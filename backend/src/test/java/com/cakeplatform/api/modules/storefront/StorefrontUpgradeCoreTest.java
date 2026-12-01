@@ -183,6 +183,16 @@ class StorefrontUpgradeCoreTest {
         request.setDeliveryAddress("123 Baker Street, Apt 4");
         request.setPaymentMethod("COD");
         request.setDeliveryDate(LocalDate.now().plusDays(2));
+        request.setDeliverySlotId(10L);
+        ShopDeliverySlot slot = new ShopDeliverySlot();
+        slot.setId(10L);
+        slot.setShop(shop);
+        slot.setDayOfWeek("EVERYDAY");
+        slot.setIsActive(true);
+        slot.setMaxOrders(10);
+        slot.setStartTime(java.time.LocalTime.of(10, 0));
+        slot.setEndTime(java.time.LocalTime.of(12, 0));
+        when(deliverySlotRepository.findByIdAndShopIdWithLock(10L, 101L)).thenReturn(Optional.of(slot));
 
         StorefrontOrderItem item = new StorefrontOrderItem();
         item.setProductId(501L);
@@ -223,6 +233,16 @@ class StorefrontUpgradeCoreTest {
         request.setDeliveryAddress("123 Baker Street");
         request.setPaymentMethod("COD");
         request.setDeliveryDate(LocalDate.now().plusDays(2));
+        request.setDeliverySlotId(10L);
+        ShopDeliverySlot slot = new ShopDeliverySlot();
+        slot.setId(10L);
+        slot.setShop(shop);
+        slot.setDayOfWeek("EVERYDAY");
+        slot.setIsActive(true);
+        slot.setMaxOrders(10);
+        slot.setStartTime(java.time.LocalTime.of(10, 0));
+        slot.setEndTime(java.time.LocalTime.of(12, 0));
+        when(deliverySlotRepository.findByIdAndShopIdWithLock(10L, 101L)).thenReturn(Optional.of(slot));
 
         StorefrontOrderItem item = new StorefrontOrderItem();
         item.setProductId(501L);

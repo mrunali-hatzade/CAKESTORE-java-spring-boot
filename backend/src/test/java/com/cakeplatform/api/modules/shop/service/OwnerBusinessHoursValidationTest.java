@@ -99,26 +99,31 @@ public class OwnerBusinessHoursValidationTest {
                 ownerStorefrontService.saveBusinessHour(ownerId, request)
         );
 
-        assertThat(ex.getMessage()).contains("Closing time must be strictly after opening time");
+        assertThat(ex.getMessage()).contains("Opening time and closing time cannot be identical");
         verify(shopBusinessHoursRepository, never()).save(any());
         verify(storefrontCacheService, never()).evictShopDetails(any());
     }
 
     @Test
-    @DisplayName("Opening time later than closing time (overnight) is rejected for an open day")
-    void shouldRejectOpeningAfterClosingTime() {
+    @DisplayName("Opening time later than closing time (overnight) is accepted for an open day")
+    void shouldAcceptOvernightOpeningAfterClosingTime() {
         ShopBusinessHoursRequest request = new ShopBusinessHoursRequest();
         request.setDayOfWeek("WEDNESDAY");
         request.setIsOpen(true);
         request.setOpenTime(LocalTime.of(22, 0));
         request.setCloseTime(LocalTime.of(6, 0));
 
-        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () ->
-                ownerStorefrontService.saveBusinessHour(ownerId, request)
-        );
+        when(shopBusinessHoursRepository.findByShopIdAndDayOfWeek(shopId, "WEDNESDAY"))
+                .thenReturn(Optional.empty());
+        when(shopBusinessHoursRepository.save(any(ShopBusinessHours.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
 
-        assertThat(ex.getMessage()).contains("Closing time must be strictly after opening time");
-        verify(shopBusinessHoursRepository, never()).save(any());
+        ShopBusinessHours saved = ownerStorefrontService.saveBusinessHour(ownerId, request);
+
+        assertThat(saved).isNotNull();
+        assertThat(saved.getOpenTime()).isEqualTo(LocalTime.of(22, 0));
+        assertThat(saved.getCloseTime()).isEqualTo(LocalTime.of(6, 0));
+        verify(storefrontCacheService).evictShopDetails(shopId);
     }
 
     @Test

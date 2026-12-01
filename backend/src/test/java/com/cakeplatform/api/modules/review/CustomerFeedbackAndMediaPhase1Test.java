@@ -478,7 +478,7 @@ public class CustomerFeedbackAndMediaPhase1Test {
         void testSearchShops_PropagatesSize_WhenPageIsNull() {
             when(storefrontService.discoverShops(
                     eq("India"), eq("Maharashtra"), eq("Pune"), eq("Pune"), eq("Shivajinagar"), eq("411005"),
-                    isNull(), isNull(), isNull(), isNull(), isNull(), eq(10.0), eq("rating"), eq(4)
+                    isNull(), isNull(), isNull(), isNull(), isNull(), eq(10.0), eq("rating"), eq(false), isNull(), eq(4)
             )).thenReturn(Collections.emptyList());
 
             ResponseEntity<?> response = customerStorefrontController.searchShops(
@@ -490,7 +490,7 @@ public class CustomerFeedbackAndMediaPhase1Test {
             assertEquals(HttpStatus.OK, response.getStatusCode());
             verify(storefrontService, times(1)).discoverShops(
                     eq("India"), eq("Maharashtra"), eq("Pune"), eq("Pune"), eq("Shivajinagar"), eq("411005"),
-                    isNull(), isNull(), isNull(), isNull(), isNull(), eq(10.0), eq("rating"), eq(4)
+                    isNull(), isNull(), isNull(), isNull(), isNull(), eq(10.0), eq("rating"), eq(false), isNull(), eq(4)
             );
         }
     }

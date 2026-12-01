@@ -68,11 +68,6 @@ public class Day3Phase3SecurityE2ETest {
 
     @BeforeEach
     void setUp() {
-        orderRepository.deleteAll();
-        productRepository.deleteAll();
-        shopRepository.deleteAll();
-        userRepository.deleteAll();
-
         String uniq = java.util.UUID.randomUUID().toString().substring(0, 8);
         
         // Admin

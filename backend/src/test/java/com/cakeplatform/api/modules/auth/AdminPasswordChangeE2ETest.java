@@ -89,15 +89,7 @@ public class AdminPasswordChangeE2ETest {
 
     private void resetRateLimits() {
         if (rateLimitingFilter != null) {
-            try {
-                Field authField = RateLimitingFilter.class.getDeclaredField("authBuckets");
-                authField.setAccessible(true);
-                Map<?, ?> authBuckets = (Map<?, ?>) authField.get(rateLimitingFilter);
-                if (authBuckets != null) {
-                    authBuckets.clear();
-                }
-            } catch (Exception ignored) {
-            }
+            rateLimitingFilter.resetBucketsForTesting();
         }
     }
 

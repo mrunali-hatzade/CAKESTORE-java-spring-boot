@@ -39,9 +39,6 @@ public class AzureBlobStorageServiceImplTest {
     private ShopAccessValidator shopAccessValidator;
 
     @Mock
-    private BlobServiceClient blobServiceClient;
-
-    @Mock
     private BlobContainerClient publicContainerClient;
 
     @Mock
@@ -54,14 +51,23 @@ public class AzureBlobStorageServiceImplTest {
     private BlockBlobClient blockBlobClient;
 
     private AzureBlobStorageServiceImpl service;
+    private UserDelegationKey stubDelegationKey;
+    private boolean delegationKeyRequested;
 
     @BeforeEach
     void setUp() {
+        delegationKeyRequested = false;
+        stubDelegationKey = null;
         // Since constructor uses builders which are hard to mock, we will instantiate it with dummy values
         // and inject mocks via reflection.
-        service = new AzureBlobStorageServiceImpl("dummyaccount", "cakestore-public", "cakestore-private", null, shopAccessValidator);
-        
-        ReflectionTestUtils.setField(service, "blobServiceClient", blobServiceClient);
+        service = new AzureBlobStorageServiceImpl("dummyaccount", "cakestore-public", "cakestore-private", null, shopAccessValidator) {
+            @Override
+            protected UserDelegationKey fetchUserDelegationKey(OffsetDateTime keyStart, OffsetDateTime keyExpiry) {
+                delegationKeyRequested = true;
+                return stubDelegationKey;
+            }
+        };
+
         ReflectionTestUtils.setField(service, "publicBlobContainerClient", publicContainerClient);
         ReflectionTestUtils.setField(service, "privateBlobContainerClient", privateContainerClient);
     }
@@ -201,8 +207,8 @@ public class AzureBlobStorageServiceImplTest {
         
         UserDelegationKey dummyKey = new UserDelegationKey();
         ReflectionTestUtils.setField(dummyKey, "signedObjectId", "dummy_id");
-        
-        when(blobServiceClient.getUserDelegationKey(any(OffsetDateTime.class), any(OffsetDateTime.class))).thenReturn(dummyKey);
+        stubDelegationKey = dummyKey;
+
         when(privateContainerClient.getBlobClient("shops/17/verifications/doc.pdf")).thenReturn(blobClient);
         when(blobClient.getBlockBlobClient()).thenReturn(blockBlobClient);
         when(blockBlobClient.generateUserDelegationSas(any(BlobServiceSasSignatureValues.class), eq(dummyKey))).thenReturn("sig=dummy_signature");
@@ -226,6 +232,6 @@ public class AzureBlobStorageServiceImplTest {
         String signedUrl = service.generateSignedUrl(url);
         
         assertEquals(url, signedUrl);
-        verifyNoInteractions(blobServiceClient);
+        assertFalse(delegationKeyRequested);
     }
 }
