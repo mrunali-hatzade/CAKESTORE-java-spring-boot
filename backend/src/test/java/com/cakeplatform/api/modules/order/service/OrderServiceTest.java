@@ -6,8 +6,13 @@ import com.cakeplatform.api.modules.notification.EmailService;
 import com.cakeplatform.api.modules.notification.SmsService;
 import com.cakeplatform.api.modules.order.Order;
 import com.cakeplatform.api.modules.order.OrderRepository;
+import com.cakeplatform.api.modules.payment.ledger.OrderFinancialSummary;
+import com.cakeplatform.api.modules.payment.ledger.OrderPaymentLedgerService;
+import com.cakeplatform.api.modules.payment.ledger.OrderPaymentTransaction;
 import com.cakeplatform.api.modules.security.ShopAccessValidator;
 import com.cakeplatform.api.modules.shop.Shop;
+import com.cakeplatform.api.modules.user.User;
+import com.cakeplatform.api.modules.user.UserRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -42,6 +47,10 @@ class OrderServiceTest {
     private SmsService smsService;
     @Mock
     private CustomCakeRequestRepository customCakeRequestRepository;
+    @Mock
+    private OrderPaymentLedgerService ledgerService;
+    @Mock
+    private UserRepository userRepository;
 
     @InjectMocks
     private OrderService orderService;
@@ -67,6 +76,9 @@ class OrderServiceTest {
         order.setCustomerPhone("1234567890");
         order.setOrderStatus("NEW");
         order.setPaymentStatus("PENDING");
+        order.setPaymentMethod("COD");
+        order.setTotalAmount(new java.math.BigDecimal("1000.00"));
+        order.setFinancialStatus("UNCOLLECTED");
     }
 
     @AfterEach
@@ -123,66 +135,108 @@ class OrderServiceTest {
         verify(orderRepository, never()).save(any());
     }
 
-    // --- 2. Payment Status Updates ---
+    // --- 2. Payment Status Updates & Containment ---
 
     @Test
-    @DisplayName("Update payment to PAID sets paidAt and transaction ID")
+    @DisplayName("Update payment to PAID records manual collection in ledger and sets authoritative txn ref")
     void testUpdatePaymentToPaid() {
         when(shopAccessValidator.validateOrderFulfillmentAccess(OWNER_ID)).thenReturn(shop);
-        when(orderRepository.findByIdAndShopId(ORDER_ID, SHOP_ID)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdAndShopIdWithLock(ORDER_ID, SHOP_ID)).thenReturn(Optional.of(order));
         when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
+
+        OrderFinancialSummary summary = OrderFinancialSummary.builder()
+                .authorizedPayable(new java.math.BigDecimal("1000.00"))
+                .settledCollections(java.math.BigDecimal.ZERO)
+                .settledRefunds(java.math.BigDecimal.ZERO)
+                .netCollections(java.math.BigDecimal.ZERO)
+                .outstandingBalance(new java.math.BigDecimal("1000.00"))
+                .financialStatus("UNCOLLECTED")
+                .hasDiscrepancy(false)
+                .build();
+        when(ledgerService.computeSummaryInternal(order)).thenReturn(summary);
+
+        OrderPaymentTransaction tx = new OrderPaymentTransaction();
+        tx.setTransactionRef("TXN-TEST-COLLECTION-001");
+        when(ledgerService.recordManualCollection(
+                eq(SHOP_ID), eq(ORDER_ID), eq(new java.math.BigDecimal("1000.00")),
+                eq("CASH"), eq("FULL_OR_BALANCE"), eq("NOTE_123"),
+                eq("MANUAL_COLLECTION_ORDER_" + ORDER_ID), any(), any(), eq("NOTE_123")))
+                .thenReturn(tx);
 
         Order result = orderService.updatePaymentStatus(OWNER_ID, ORDER_ID, "PAID", "NOTE_123");
 
         assertEquals("PAID", result.getPaymentStatus());
         assertNotNull(result.getPaidAt());
-        assertEquals("NOTE_123", result.getTransactionId());
+        assertEquals("TXN-TEST-COLLECTION-001", result.getTransactionId());
+        assertEquals("SETTLED", result.getFinancialStatus());
         verify(orderRepository).save(order);
+        verify(ledgerService).recordManualCollection(
+                eq(SHOP_ID), eq(ORDER_ID), eq(new java.math.BigDecimal("1000.00")),
+                eq("CASH"), eq("FULL_OR_BALANCE"), eq("NOTE_123"),
+                eq("MANUAL_COLLECTION_ORDER_" + ORDER_ID), any(), any(), eq("NOTE_123"));
     }
 
     @Test
-    @DisplayName("Online PAID payment cannot revert to PENDING")
-    void testOnlinePaymentCannotRevertToPending() {
-        order.setPaymentStatus("PAID");
+    @DisplayName("Online gateway orders cannot be manually marked as PAID")
+    void testOnlineOrderCannotBeManuallyUpdatedToPaid() {
         order.setPaymentMethod("RAZORPAY");
         when(shopAccessValidator.validateOrderFulfillmentAccess(OWNER_ID)).thenReturn(shop);
-        when(orderRepository.findByIdAndShopId(ORDER_ID, SHOP_ID)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdAndShopIdWithLock(ORDER_ID, SHOP_ID)).thenReturn(Optional.of(order));
 
-        IllegalStateException ex = assertThrows(IllegalStateException.class, () -> 
-            orderService.updatePaymentStatus(OWNER_ID, ORDER_ID, "PENDING", null)
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () ->
+            orderService.updatePaymentStatus(OWNER_ID, ORDER_ID, "PAID", null)
         );
 
-        assertTrue(ex.getMessage().contains("cannot be reverted to PENDING"));
+        assertTrue(ex.getMessage().contains("Online gateway orders cannot be manually marked as PAID"));
+        verify(ledgerService, never()).recordManualCollection(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
         verify(orderRepository, never()).save(any());
     }
 
     @Test
-    @DisplayName("Updating payment to REFUNDED dispatches truthful manual refund email and SMS")
-    void testUpdatePaymentToRefunded_TruthfulNotifications() {
+    @DisplayName("Cancelled order cannot be updated with payment collection")
+    void testCancelledOrderCannotBeUpdated() {
         order.setOrderStatus("CANCELLED");
-        order.setPaymentStatus("PAID");
-        order.setTotalAmount(new java.math.BigDecimal("750.00"));
         when(shopAccessValidator.validateOrderFulfillmentAccess(OWNER_ID)).thenReturn(shop);
-        when(orderRepository.findByIdAndShopId(ORDER_ID, SHOP_ID)).thenReturn(Optional.of(order));
-        when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
+        when(orderRepository.findByIdAndShopIdWithLock(ORDER_ID, SHOP_ID)).thenReturn(Optional.of(order));
 
-        Order result = orderService.updatePaymentStatus(OWNER_ID, ORDER_ID, "REFUNDED", "REFUND_ISSUED");
-
-        assertEquals("REFUNDED", result.getPaymentStatus());
-        verify(orderRepository).save(order);
-
-        // Verify truthful manual-refund email wording
-        verify(emailService).sendEmail(
-                eq("customer@test.com"),
-                eq("Manual Refund Recorded: Order #ORD-123 at Test Bakery"),
-                contains("A manual refund of ₹750.00 for your cancelled order #ORD-123 at Test Bakery has been recorded by the bakery. If you have questions regarding your refund settlement, please contact the bakery directly.")
+        IllegalStateException ex = assertThrows(IllegalStateException.class, () ->
+            orderService.updatePaymentStatus(OWNER_ID, ORDER_ID, "PAID", null)
         );
 
-        // Verify truthful manual-refund SMS wording
-        verify(smsService).sendSms(
-                eq("1234567890"),
-                eq("Manual refund recorded: ₹750.00 for order #ORD-123 at Test Bakery. Contact the bakery for settlement details.")
+        assertTrue(ex.getMessage().contains("Cannot record payment collection on a cancelled order"));
+        verify(ledgerService, never()).recordManualCollection(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+        verify(orderRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Manual refund status mutation is strictly rejected (refunds reserved for refund workflow)")
+    void testManualRefundStatusMutationIsRejected() {
+        when(shopAccessValidator.validateOrderFulfillmentAccess(OWNER_ID)).thenReturn(shop);
+        when(orderRepository.findByIdAndShopIdWithLock(ORDER_ID, SHOP_ID)).thenReturn(Optional.of(order));
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () ->
+            orderService.updatePaymentStatus(OWNER_ID, ORDER_ID, "REFUNDED", "REFUND_ISSUED")
         );
+
+        assertTrue(ex.getMessage().contains("Manual refund status mutation is not permitted"));
+        verify(ledgerService, never()).recordManualCollection(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+        verify(orderRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Reverting completed payment to PENDING is strictly rejected")
+    void testRevertingPaymentToPendingIsRejected() {
+        order.setPaymentStatus("PAID");
+        when(shopAccessValidator.validateOrderFulfillmentAccess(OWNER_ID)).thenReturn(shop);
+        when(orderRepository.findByIdAndShopIdWithLock(ORDER_ID, SHOP_ID)).thenReturn(Optional.of(order));
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () ->
+            orderService.updatePaymentStatus(OWNER_ID, ORDER_ID, "PENDING", null)
+        );
+
+        assertTrue(ex.getMessage().contains("Completed or recorded payment collections cannot be reverted to PENDING"));
+        verify(ledgerService, never()).recordManualCollection(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+        verify(orderRepository, never()).save(any());
     }
 
     @Test
@@ -190,16 +244,33 @@ class OrderServiceTest {
     void testAlreadyRefundedOrderCannotBeChanged() {
         order.setPaymentStatus("REFUNDED");
         when(shopAccessValidator.validateOrderFulfillmentAccess(OWNER_ID)).thenReturn(shop);
-        when(orderRepository.findByIdAndShopId(ORDER_ID, SHOP_ID)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdAndShopIdWithLock(ORDER_ID, SHOP_ID)).thenReturn(Optional.of(order));
 
         IllegalStateException ex = assertThrows(IllegalStateException.class, () ->
             orderService.updatePaymentStatus(OWNER_ID, ORDER_ID, "PAID", "ATTEMPT_REOPEN")
         );
 
         assertTrue(ex.getMessage().contains("already REFUNDED and cannot be changed"));
+        verify(ledgerService, never()).recordManualCollection(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
         verify(orderRepository, never()).save(any());
-        verify(emailService, never()).sendEmail(anyString(), anyString(), anyString());
-        verify(smsService, never()).sendSms(anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("Already PAID and SETTLED order returns existing state idempotently")
+    void testAlreadyPaidAndSettledReturnsIdempotently() {
+        order.setPaymentStatus("PAID");
+        order.setFinancialStatus("SETTLED");
+        order.setTransactionId("TXN-EXISTING-001");
+        when(shopAccessValidator.validateOrderFulfillmentAccess(OWNER_ID)).thenReturn(shop);
+        when(orderRepository.findByIdAndShopIdWithLock(ORDER_ID, SHOP_ID)).thenReturn(Optional.of(order));
+
+        Order result = orderService.updatePaymentStatus(OWNER_ID, ORDER_ID, "PAID", null);
+
+        assertEquals("PAID", result.getPaymentStatus());
+        assertEquals("SETTLED", result.getFinancialStatus());
+        assertEquals("TXN-EXISTING-001", result.getTransactionId());
+        verify(ledgerService, never()).recordManualCollection(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+        verify(orderRepository, never()).save(any());
     }
 
     // --- 3. Tenant Isolation ---

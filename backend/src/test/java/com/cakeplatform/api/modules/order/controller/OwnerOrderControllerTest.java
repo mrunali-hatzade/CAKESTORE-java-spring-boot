@@ -118,4 +118,30 @@ public class OwnerOrderControllerTest {
                 .andExpect(jsonPath("$.paymentStatus").value("PAID"))
                 .andExpect(jsonPath("$.paymentMethod").value("COD"));
     }
+
+    @Test
+    void testUpdatePaymentStatus_onlineOrderRejectedWith400() throws Exception {
+        when(orderService.updatePaymentStatus(any(), any(), any(), any()))
+                .thenThrow(new IllegalArgumentException("Online gateway orders cannot be manually marked as PAID. Payments must be verified through the online gateway."));
+
+        mockMvc.perform(patch("/api/owner/orders/10/payment-status")
+                .with(user(testUser))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"paymentStatus\": \"PAID\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Online gateway orders cannot be manually marked as PAID. Payments must be verified through the online gateway."));
+    }
+
+    @Test
+    void testUpdatePaymentStatus_refundStatusRejectedWith400() throws Exception {
+        when(orderService.updatePaymentStatus(any(), any(), any(), any()))
+                .thenThrow(new IllegalArgumentException("Manual refund status mutation is not permitted. Refunds must be processed through the financial refund workflow."));
+
+        mockMvc.perform(patch("/api/owner/orders/10/payment-status")
+                .with(user(testUser))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"paymentStatus\": \"REFUNDED\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Manual refund status mutation is not permitted. Refunds must be processed through the financial refund workflow."));
+    }
 }

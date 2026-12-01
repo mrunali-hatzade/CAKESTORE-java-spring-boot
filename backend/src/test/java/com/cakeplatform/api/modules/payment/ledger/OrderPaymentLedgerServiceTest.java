@@ -89,6 +89,38 @@ class OrderPaymentLedgerServiceTest {
     }
 
     @Test
+    @DisplayName("Should normalize COD payment method to CASH in manual collection")
+    void recordManualCollection_normalizesCodToCash() {
+        when(transactionRepository.findByIdempotencyKey("cod-key-1")).thenReturn(Optional.empty());
+        when(orderRepository.findByIdAndShopIdWithLock(100L, 10L)).thenReturn(Optional.of(order));
+        when(transactionRepository.sumAmountByOrderIdAndShopIdAndEntryType(100L, 10L, "COLLECTION"))
+                .thenReturn(BigDecimal.ZERO)
+                .thenReturn(new BigDecimal("1500.00"));
+        when(transactionRepository.sumAmountByOrderIdAndShopIdAndEntryType(100L, 10L, "CORRECTION_REVERSAL"))
+                .thenReturn(BigDecimal.ZERO);
+        when(transactionRepository.sumAmountByOrderIdAndShopIdAndEntryType(100L, 10L, "REFUND"))
+                .thenReturn(BigDecimal.ZERO);
+        when(intentRepository.findByOrderIdAndShopIdAndStatusIn(eq(100L), eq(10L), anyList())).thenReturn(List.of());
+        when(refundRequestRepository.findByOrderIdAndShopIdAndStatusIn(eq(100L), eq(10L), anyList())).thenReturn(List.of());
+        when(reconciliationRepository.existsByOrderIdAndShopIdAndStatus(100L, 10L, "DISCREPANCY")).thenReturn(false);
+        when(transactionRepository.saveAndFlush(any())).thenAnswer(inv -> {
+            OrderPaymentTransaction tx = inv.getArgument(0);
+            tx.setId(2L);
+            return tx;
+        });
+
+        OrderPaymentTransaction saved = ledgerService.recordManualCollection(
+                10L, 100L, new BigDecimal("1500.00"), "COD", "FULL_OR_BALANCE",
+                null, "cod-key-1", owner, Instant.now(), "COD delivery collection");
+
+        assertEquals(new BigDecimal("1500.00"), saved.getAmount());
+        assertEquals("COLLECTION", saved.getEntryType());
+        assertEquals("CASH", saved.getPaymentMethod(), "COD method must be normalized to CASH for DB constraint compliance");
+        assertEquals("SETTLED", order.getFinancialStatus());
+        verify(reconciliationRepository, times(1)).save(any(OrderPaymentReconciliation.class));
+    }
+
+    @Test
     @DisplayName("Should reject manual collection exceeding remaining outstanding balance")
     void recordManualCollection_rejectsOverpayment() {
         when(transactionRepository.findByIdempotencyKey("key-over")).thenReturn(Optional.empty());
@@ -279,6 +311,14 @@ class OrderPaymentLedgerServiceTest {
         OrderPaymentTransaction existing = new OrderPaymentTransaction();
         existing.setId(999L);
         existing.setIdempotencyKey("dup-gw-key");
+        existing.setOrder(order);
+        existing.setShop(order.getShop());
+        existing.setAmount(new BigDecimal("1500.00"));
+        existing.setCurrency("INR");
+        existing.setEntryType("COLLECTION");
+        existing.setGatewayProvider("RAZORPAY");
+        existing.setGatewayOrderId("order_rzp_123");
+        existing.setGatewayPaymentId("pay_live_123");
         when(transactionRepository.findByIdempotencyKey("dup-gw-key")).thenReturn(Optional.of(existing));
 
         OrderPaymentTransaction result = ledgerService.recordVerifiedGatewayCollection(
@@ -297,6 +337,13 @@ class OrderPaymentLedgerServiceTest {
         OrderPaymentTransaction existing = new OrderPaymentTransaction();
         existing.setId(555L);
         existing.setGatewayPaymentId("pay_already_captured");
+        existing.setOrder(order);
+        existing.setShop(order.getShop());
+        existing.setAmount(new BigDecimal("1500.00"));
+        existing.setCurrency("INR");
+        existing.setEntryType("COLLECTION");
+        existing.setGatewayProvider("RAZORPAY");
+        existing.setGatewayOrderId("order_rzp_123");
         when(transactionRepository.findByGatewayProviderAndGatewayPaymentIdAndEntryType("RAZORPAY", "pay_already_captured", "COLLECTION"))
                 .thenReturn(Optional.of(existing));
 
@@ -307,5 +354,74 @@ class OrderPaymentLedgerServiceTest {
         assertEquals(555L, result.getId());
         verify(orderRepository, never()).findByIdAndShopIdWithLock(any(), any());
         verify(transactionRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    @DisplayName("recordVerifiedGatewayCollection: duplicate gatewayPaymentId with conflicting order throws IllegalStateException")
+    void recordVerifiedGatewayCollection_conflictingOrder_throws() {
+        when(transactionRepository.findByIdempotencyKey("diff-key-order")).thenReturn(Optional.empty());
+        OrderPaymentTransaction existing = new OrderPaymentTransaction();
+        existing.setId(555L);
+        existing.setGatewayPaymentId("pay_already_captured");
+        existing.setOrder(order); // orderId = 100L
+        existing.setShop(order.getShop()); // shopId = 10L
+        existing.setAmount(new BigDecimal("1500.00"));
+        existing.setCurrency("INR");
+        existing.setEntryType("COLLECTION");
+        existing.setGatewayProvider("RAZORPAY");
+        when(transactionRepository.findByGatewayProviderAndGatewayPaymentIdAndEntryType("RAZORPAY", "pay_already_captured", "COLLECTION"))
+                .thenReturn(Optional.of(existing));
+
+        assertThrows(IllegalStateException.class, () -> {
+            ledgerService.recordVerifiedGatewayCollection(
+                    10L, 200L, new BigDecimal("1500.00"), "RAZORPAY",
+                    "order_rzp_123", "pay_already_captured", "diff-key-order", Instant.now(), null);
+        });
+    }
+
+    @Test
+    @DisplayName("recordVerifiedGatewayCollection: duplicate gatewayPaymentId with conflicting shop throws IllegalStateException")
+    void recordVerifiedGatewayCollection_conflictingShop_throws() {
+        when(transactionRepository.findByIdempotencyKey("diff-key-shop")).thenReturn(Optional.empty());
+        OrderPaymentTransaction existing = new OrderPaymentTransaction();
+        existing.setId(555L);
+        existing.setGatewayPaymentId("pay_already_captured");
+        existing.setOrder(order); // orderId = 100L
+        existing.setShop(order.getShop()); // shopId = 10L
+        existing.setAmount(new BigDecimal("1500.00"));
+        existing.setCurrency("INR");
+        existing.setEntryType("COLLECTION");
+        existing.setGatewayProvider("RAZORPAY");
+        when(transactionRepository.findByGatewayProviderAndGatewayPaymentIdAndEntryType("RAZORPAY", "pay_already_captured", "COLLECTION"))
+                .thenReturn(Optional.of(existing));
+
+        assertThrows(IllegalStateException.class, () -> {
+            ledgerService.recordVerifiedGatewayCollection(
+                    20L, 100L, new BigDecimal("1500.00"), "RAZORPAY",
+                    "order_rzp_123", "pay_already_captured", "diff-key-shop", Instant.now(), null);
+        });
+    }
+
+    @Test
+    @DisplayName("recordVerifiedGatewayCollection: duplicate gatewayPaymentId with conflicting amount throws IllegalStateException")
+    void recordVerifiedGatewayCollection_conflictingAmount_throws() {
+        when(transactionRepository.findByIdempotencyKey("diff-key-amount")).thenReturn(Optional.empty());
+        OrderPaymentTransaction existing = new OrderPaymentTransaction();
+        existing.setId(555L);
+        existing.setGatewayPaymentId("pay_already_captured");
+        existing.setOrder(order); // orderId = 100L
+        existing.setShop(order.getShop()); // shopId = 10L
+        existing.setAmount(new BigDecimal("1500.00"));
+        existing.setCurrency("INR");
+        existing.setEntryType("COLLECTION");
+        existing.setGatewayProvider("RAZORPAY");
+        when(transactionRepository.findByGatewayProviderAndGatewayPaymentIdAndEntryType("RAZORPAY", "pay_already_captured", "COLLECTION"))
+                .thenReturn(Optional.of(existing));
+
+        assertThrows(IllegalStateException.class, () -> {
+            ledgerService.recordVerifiedGatewayCollection(
+                    10L, 100L, new BigDecimal("999.00"), "RAZORPAY",
+                    "order_rzp_123", "pay_already_captured", "diff-key-amount", Instant.now(), null);
+        });
     }
 }

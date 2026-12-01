@@ -9,6 +9,7 @@ import com.cakeplatform.api.modules.notification.NotificationService;
 import com.cakeplatform.api.modules.notification.NotificationType;
 import com.cakeplatform.api.modules.order.OrderRepository;
 import com.cakeplatform.api.modules.payment.PaymentRepository;
+import com.cakeplatform.api.modules.payment.ledger.OrderPaymentTransactionRepository;
 import com.cakeplatform.api.modules.product.ProductRepository;
 import com.cakeplatform.api.modules.shop.*;
 import com.cakeplatform.api.modules.subscription.SubscriptionRepository;
@@ -41,6 +42,7 @@ public class AdminDashboardService {
     private final BusinessDocumentRepository businessDocumentRepository;
     private final NotificationService notificationService;
     private final ActivityLoggerService activityLogger;
+    private final OrderPaymentTransactionRepository transactionRepository;
     @Autowired(required = false)
     private com.cakeplatform.api.modules.storefront.StorefrontCacheService storefrontCacheService;
 
@@ -56,7 +58,8 @@ public class AdminDashboardService {
             ShopStatusManager shopStatusManager,
             BusinessDocumentRepository businessDocumentRepository,
             NotificationService notificationService,
-            ActivityLoggerService activityLogger) {
+            ActivityLoggerService activityLogger,
+            @Autowired(required = false) OrderPaymentTransactionRepository transactionRepository) {
         this.shopRepository = shopRepository;
         this.userRepository = userRepository;
         this.paymentRepository = paymentRepository;
@@ -68,6 +71,23 @@ public class AdminDashboardService {
         this.businessDocumentRepository = businessDocumentRepository;
         this.notificationService = notificationService;
         this.activityLogger = activityLogger;
+        this.transactionRepository = transactionRepository;
+    }
+
+    public AdminDashboardService(
+            ShopRepository shopRepository,
+            UserRepository userRepository,
+            PaymentRepository paymentRepository,
+            SubscriptionRepository subscriptionRepository,
+            ActivityLogRepository activityLogRepository,
+            ProductRepository productRepository,
+            OrderRepository orderRepository,
+            ShopStatusManager shopStatusManager,
+            BusinessDocumentRepository businessDocumentRepository,
+            NotificationService notificationService,
+            ActivityLoggerService activityLogger) {
+        this(shopRepository, userRepository, paymentRepository, subscriptionRepository, activityLogRepository,
+             productRepository, orderRepository, shopStatusManager, businessDocumentRepository, notificationService, activityLogger, null);
     }
 
     // Backwards-compatible constructor for existing test suites
@@ -81,7 +101,7 @@ public class AdminDashboardService {
             OrderRepository orderRepository,
             ShopStatusManager shopStatusManager) {
         this(shopRepository, userRepository, paymentRepository, subscriptionRepository, activityLogRepository,
-             productRepository, orderRepository, shopStatusManager, null, null, null);
+             productRepository, orderRepository, shopStatusManager, null, null, null, null);
     }
 
     @Value("${app.business.default-timezone:Asia/Kolkata}")
@@ -370,22 +390,66 @@ public class AdminDashboardService {
         LocalDateTime startOfMonth = today.withDayOfMonth(1).atStartOfDay();
         LocalDateTime startOfWeek = today.minusDays(today.getDayOfWeek().getValue() - 1).atStartOfDay();
 
-        BigDecimal totalRev = orderRepository.sumRevenueByShopId(shopId);
-        details.setTotalRevenue(totalRev != null ? totalRev : BigDecimal.ZERO);
-
-        List<com.cakeplatform.api.modules.order.Order> recentOrders = orderRepository.findRecentRealizedOrders(shopId, startOfMonth);
+        BigDecimal totalRev;
         BigDecimal monthlyRev = BigDecimal.ZERO;
         BigDecimal weeklyRev = BigDecimal.ZERO;
-        if (recentOrders != null) {
-            for (com.cakeplatform.api.modules.order.Order o : recentOrders) {
-                if (o.getTotalAmount() != null) {
-                    monthlyRev = monthlyRev.add(o.getTotalAmount());
-                    if (o.getCreatedAt() != null && !o.getCreatedAt().isBefore(startOfWeek)) {
-                        weeklyRev = weeklyRev.add(o.getTotalAmount());
+
+        if (transactionRepository != null) {
+            // Authoritative retail payment ledger derivation (Phase 2.10.8N / N.1)
+            BigDecimal grossCollections = transactionRepository.sumAmountByShopIdAndEntryType(shopId, "COLLECTION");
+            BigDecimal correctionReversals = transactionRepository.sumAmountByShopIdAndEntryType(shopId, "CORRECTION_REVERSAL");
+            BigDecimal settledRefunds = transactionRepository.sumAmountByShopIdAndEntryType(shopId, "REFUND");
+            totalRev = (grossCollections != null ? grossCollections : BigDecimal.ZERO)
+                    .subtract(correctionReversals != null ? correctionReversals : BigDecimal.ZERO)
+                    .subtract(settledRefunds != null ? settledRefunds : BigDecimal.ZERO);
+            if (totalRev.compareTo(BigDecimal.ZERO) < 0) {
+                totalRev = BigDecimal.ZERO;
+            }
+
+            java.time.Instant startOfMonthInstant = startOfMonth.atZone(zone).toInstant();
+            java.time.Instant startOfWeekInstant = startOfWeek.atZone(zone).toInstant();
+            java.time.Instant nowInstant = java.time.Instant.now();
+
+            BigDecimal monthGross = transactionRepository.sumAmountByShopIdAndEntryTypeBetween(
+                    shopId, "COLLECTION", startOfMonthInstant, nowInstant);
+            BigDecimal monthReversals = transactionRepository.sumAmountByShopIdAndEntryTypeBetween(
+                    shopId, "CORRECTION_REVERSAL", startOfMonthInstant, nowInstant);
+            BigDecimal monthRefunds = transactionRepository.sumAmountByShopIdAndEntryTypeBetween(
+                    shopId, "REFUND", startOfMonthInstant, nowInstant);
+            monthlyRev = (monthGross != null ? monthGross : BigDecimal.ZERO)
+                    .subtract(monthReversals != null ? monthReversals : BigDecimal.ZERO)
+                    .subtract(monthRefunds != null ? monthRefunds : BigDecimal.ZERO);
+            // Note: Lifetime totalRev is clamped at line 405 because cumulative lifetime collections cannot be negative.
+            // Monthly and weekly metrics represent windowed net cash flow and legitimately allow negative values when refunds exceed collections.
+
+            BigDecimal weekGross = transactionRepository.sumAmountByShopIdAndEntryTypeBetween(
+                    shopId, "COLLECTION", startOfWeekInstant, nowInstant);
+            BigDecimal weekReversals = transactionRepository.sumAmountByShopIdAndEntryTypeBetween(
+                    shopId, "CORRECTION_REVERSAL", startOfWeekInstant, nowInstant);
+            BigDecimal weekRefunds = transactionRepository.sumAmountByShopIdAndEntryTypeBetween(
+                    shopId, "REFUND", startOfWeekInstant, nowInstant);
+            weeklyRev = (weekGross != null ? weekGross : BigDecimal.ZERO)
+                    .subtract(weekReversals != null ? weekReversals : BigDecimal.ZERO)
+                    .subtract(weekRefunds != null ? weekRefunds : BigDecimal.ZERO);
+        } else {
+            totalRev = orderRepository.sumRevenueByShopId(shopId);
+            if (totalRev == null) {
+                totalRev = BigDecimal.ZERO;
+            }
+            List<com.cakeplatform.api.modules.order.Order> recentOrders = orderRepository.findRecentRealizedOrders(shopId, startOfMonth);
+            if (recentOrders != null) {
+                for (com.cakeplatform.api.modules.order.Order o : recentOrders) {
+                    if (o.getTotalAmount() != null) {
+                        monthlyRev = monthlyRev.add(o.getTotalAmount());
+                        if (o.getCreatedAt() != null && !o.getCreatedAt().isBefore(startOfWeek)) {
+                            weeklyRev = weeklyRev.add(o.getTotalAmount());
+                        }
                     }
                 }
             }
         }
+
+        details.setTotalRevenue(totalRev);
         details.setMonthlyRevenue(monthlyRev);
         details.setWeeklyRevenue(weeklyRev);
 

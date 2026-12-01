@@ -68,12 +68,18 @@ public class CustomerPaymentControllerTest {
     @Autowired
     private com.cakeplatform.api.security.JwtService jwtService;
 
+    @Autowired(required = false)
+    private com.cakeplatform.api.security.RateLimitingFilter rateLimitingFilter;
+
     private Shop testShop;
     private User testOwner;
     private Order testOrder;
 
     @BeforeEach
     void setUp() {
+        if (rateLimitingFilter != null) {
+            rateLimitingFilter.resetBucketsForTesting();
+        }
         testOwner = new User();
         testOwner.setId(100L);
         testOwner.setEmail("baker@test.com");
@@ -100,6 +106,7 @@ public class CustomerPaymentControllerTest {
         when(razorpayService.getKeyId()).thenReturn("rzp_test_mockKey");
         when(razorpayService.isConfigured()).thenReturn(true);
         when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(orderRepository.findByOrderNumberWithLock(anyString())).thenAnswer(inv -> orderRepository.findByOrderNumber(inv.getArgument(0)));
         when(paymentRepository.save(any(Payment.class))).thenAnswer(inv -> {
             Payment p = inv.getArgument(0);
             if (p.getId() == null) p.setId(888L);

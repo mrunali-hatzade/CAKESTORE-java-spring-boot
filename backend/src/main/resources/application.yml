@@ -37,6 +37,23 @@ spring:
     serialization:
       fail-on-empty-beans: false
 
+  data:
+    redis:
+      host: ${SPRING_DATA_REDIS_HOST:localhost}
+      port: ${SPRING_DATA_REDIS_PORT:6379}
+      password: ${SPRING_DATA_REDIS_PASSWORD:}
+      database: ${SPRING_DATA_REDIS_DATABASE:0}
+      timeout: ${SPRING_DATA_REDIS_TIMEOUT:2000ms}
+      connect-timeout: ${SPRING_DATA_REDIS_CONNECT_TIMEOUT:2000ms}
+      ssl:
+        enabled: ${SPRING_DATA_REDIS_SSL_ENABLED:false}
+      lettuce:
+        pool:
+          max-active: ${SPRING_DATA_REDIS_POOL_MAX_ACTIVE:16}
+          max-idle: ${SPRING_DATA_REDIS_POOL_MAX_IDLE:8}
+          min-idle: ${SPRING_DATA_REDIS_POOL_MIN_IDLE:2}
+          max-wait: ${SPRING_DATA_REDIS_POOL_MAX_WAIT:500ms}
+
 server:
   port: 8080
   forward-headers-strategy: ${SERVER_FORWARD_HEADERS_STRATEGY:framework}
@@ -70,6 +87,28 @@ app:
     user-agent: ${GEOCODING_USER_AGENT:CakeStore-Platform/1.0}
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:3001,http://localhost:3002}
+  rate-limit:
+    enabled: ${APP_RATE_LIMIT_ENABLED:true}
+    mode: ${APP_RATE_LIMIT_MODE:auto}
+    require-redis: ${APP_RATE_LIMIT_REQUIRE_REDIS:false}
+    key-prefix: ${APP_RATE_LIMIT_KEY_PREFIX:cakestore:rl:}
+    key-hash-salt: ${APP_RATE_LIMIT_KEY_SALT:${JWT_SECRET:cakestore-dev-rl-salt}}
+    failure-strategy:
+      sensitive: ${APP_RATE_LIMIT_FAILURE_SENSITIVE:fail-closed}
+      storefront: ${APP_RATE_LIMIT_FAILURE_STOREFRONT:fail-open}
+    policies:
+      auth:
+        capacity: ${APP_RATE_LIMIT_AUTH_CAPACITY:10}
+        window-seconds: ${APP_RATE_LIMIT_AUTH_WINDOW_SECONDS:60}
+      auth-identity:
+        capacity: ${APP_RATE_LIMIT_AUTH_IDENTITY_CAPACITY:5}
+        window-seconds: ${APP_RATE_LIMIT_AUTH_IDENTITY_WINDOW_SECONDS:60}
+      sensitive:
+        capacity: ${APP_RATE_LIMIT_SENSITIVE_CAPACITY:20}
+        window-seconds: ${APP_RATE_LIMIT_SENSITIVE_WINDOW_SECONDS:60}
+      storefront:
+        capacity: ${APP_RATE_LIMIT_STOREFRONT_CAPACITY:120}
+        window-seconds: ${APP_RATE_LIMIT_STOREFRONT_WINDOW_SECONDS:60}
 
 file:
   upload-dir: ${FILE_UPLOAD_DIR:uploads}
@@ -106,3 +145,9 @@ management:
     export:
       prometheus:
         enabled: true
+
+springdoc:
+  api-docs:
+    enabled: ${SPRINGDOC_API_DOCS_ENABLED:false}
+  swagger-ui:
+    enabled: ${SPRINGDOC_SWAGGER_UI_ENABLED:false}

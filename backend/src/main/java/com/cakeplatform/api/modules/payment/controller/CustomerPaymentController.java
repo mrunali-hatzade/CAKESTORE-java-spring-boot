@@ -2,6 +2,7 @@ package com.cakeplatform.api.modules.payment.controller;
 
 import com.cakeplatform.api.modules.notification.NotificationService;
 import com.cakeplatform.api.modules.notification.NotificationType;
+import jakarta.validation.Valid;
 import com.cakeplatform.api.modules.order.Order;
 import com.cakeplatform.api.modules.order.OrderRepository;
 import com.cakeplatform.api.modules.payment.Payment;
@@ -16,6 +17,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import com.cakeplatform.api.modules.payment.ledger.OrderPaymentLedgerService;
@@ -32,6 +34,19 @@ public class CustomerPaymentController {
     private final com.cakeplatform.api.modules.notification.AdminNotificationService adminNotificationService;
     private final com.cakeplatform.api.modules.shop.CouponRepository couponRepository;
     private final OrderPaymentLedgerService ledgerService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cakeplatform.api.modules.payment.ledger.OrderRefundRequestRepository refundRequestRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cakeplatform.api.modules.payment.ledger.OrderPaymentTransactionRepository transactionRepository;
+
+    public void setRefundRepositories(
+            com.cakeplatform.api.modules.payment.ledger.OrderRefundRequestRepository refundRequestRepository,
+            com.cakeplatform.api.modules.payment.ledger.OrderPaymentTransactionRepository transactionRepository) {
+        this.refundRequestRepository = refundRequestRepository;
+        this.transactionRepository = transactionRepository;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cakeplatform.api.modules.notification.EmailService emailService;
@@ -636,6 +651,160 @@ public class CustomerPaymentController {
         } catch (Exception e) {
             log.warn("Non-blocking notification error for cancelled order {}: {}", order.getOrderNumber(), e.getMessage());
         }
+    }
+
+    /**
+     * Enforces authenticated customer session and ownership verification for customer refund endpoints.
+     * Rejects unauthenticated callers before order lookup to prevent order enumeration, and returns
+     * a uniform AccessDeniedException for both missing and non-owned orders.
+     */
+    private Order requireAuthenticatedCustomerOrder(String orderNumber) {
+        org.springframework.security.core.Authentication auth =
+                org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        boolean isAuthenticated = auth != null && auth.isAuthenticated() && !"anonymousUser".equals(auth.getPrincipal());
+
+        if (!isAuthenticated) {
+            throw new org.springframework.security.access.AccessDeniedException(
+                    "Customer authentication required. Please verify your mobile number via OTP.");
+        }
+
+        Order order = orderRepository.findByOrderNumber(orderNumber)
+                .orElseThrow(() -> new org.springframework.security.access.AccessDeniedException(
+                        "Order not found or access denied"));
+
+        String callerPhone = null;
+        String callerEmail = null;
+        if (auth.getPrincipal() instanceof com.cakeplatform.api.security.CustomUserDetails cud && cud.getUser() != null) {
+            callerPhone = cud.getUser().getMobile();
+            callerEmail = cud.getUser().getEmail();
+        }
+        if ((callerPhone == null || callerPhone.isBlank()) && userRepository != null) {
+            String identifier = auth.getName();
+            if (identifier != null && !identifier.isBlank()) {
+                com.cakeplatform.api.modules.user.User user = userRepository.findByEmailIgnoreCase(identifier)
+                        .orElseGet(() -> userRepository.findByMobile(identifier).orElse(null));
+                if (user != null) {
+                    callerPhone = user.getMobile();
+                    callerEmail = user.getEmail();
+                }
+            }
+        }
+
+        String normCallerPhone = com.cakeplatform.api.modules.auth.service.AuthService.normalizeIndianMobile(callerPhone);
+        String normOrderPhone = com.cakeplatform.api.modules.auth.service.AuthService.normalizeIndianMobile(order.getCustomerPhone());
+
+        boolean verified = false;
+        if (normCallerPhone != null && normCallerPhone.equals(normOrderPhone)) {
+            verified = true;
+        } else if (callerEmail != null && !callerEmail.isBlank()
+                && order.getCustomerEmail() != null
+                && callerEmail.trim().equalsIgnoreCase(order.getCustomerEmail().trim())) {
+            verified = true;
+        }
+
+        if (!verified) {
+            throw new org.springframework.security.access.AccessDeniedException(
+                    "Order not found or access denied");
+        }
+
+        return order;
+    }
+
+    /**
+     * Customer Storefront: Submit a refund request for an order.
+     * Requires authenticated customer identity matching order phone or email.
+     */
+    @PostMapping("/{orderNumber}/refund-request")
+    public ResponseEntity<com.cakeplatform.api.modules.payment.dto.CustomerRefundStatusDTO> requestRefund(
+            @PathVariable String orderNumber,
+            @Valid @RequestBody com.cakeplatform.api.modules.payment.dto.CustomerRefundRequestDTO request) {
+
+        Order order = requireAuthenticatedCustomerOrder(orderNumber);
+
+        if (transactionRepository == null || refundRequestRepository == null || ledgerService == null) {
+            throw new IllegalStateException("Refund service temporarily unavailable");
+        }
+
+        // Locate original collection
+        List<com.cakeplatform.api.modules.payment.ledger.OrderPaymentTransaction> collections =
+                transactionRepository.findByOrderIdAndShopIdOrderByEffectiveAtAscIdAsc(order.getId(), order.getShop().getId())
+                        .stream()
+                        .filter(tx -> "COLLECTION".equals(tx.getEntryType()))
+                        .collect(java.util.stream.Collectors.toList());
+
+        if (collections.isEmpty()) {
+            throw new IllegalStateException("Order has no verified collections eligible for refund");
+        }
+
+        com.cakeplatform.api.modules.payment.ledger.OrderPaymentTransaction origCollection = collections.get(collections.size() - 1);
+        String idempotencyKey = request.getIdempotencyKey();
+        if (idempotencyKey == null || idempotencyKey.isBlank()) {
+            idempotencyKey = "CUST_REFUND_" + UUID.randomUUID().toString();
+        }
+
+        String method = "ONLINE_GATEWAY".equals(origCollection.getPaymentMethod()) ? "GATEWAY_REFUND" : origCollection.getPaymentMethod();
+
+        ledgerService.createRefundRequest(
+                order.getShop().getId(),
+                order.getId(),
+                origCollection.getId(),
+                request.getAmount(),
+                method,
+                request.getReason(),
+                idempotencyKey,
+                null,
+                false // Customer request requires owner approval
+        );
+
+        return getRefundStatus(orderNumber, null, null);
+    }
+
+    /**
+     * Customer Storefront: Query refund status and eligibility for an order.
+     * Requires authenticated customer identity matching order phone or email.
+     */
+    @GetMapping("/{orderNumber}/refund-status")
+    public ResponseEntity<com.cakeplatform.api.modules.payment.dto.CustomerRefundStatusDTO> getRefundStatus(
+            @PathVariable String orderNumber,
+            @RequestParam(required = false) String customerPhone,
+            @RequestParam(required = false) String customerEmail) {
+
+        Order order = requireAuthenticatedCustomerOrder(orderNumber);
+
+        var summary = ledgerService.computeSummaryInternal(order);
+        List<com.cakeplatform.api.modules.payment.ledger.OrderRefundRequest> requests = refundRequestRepository != null
+                ? refundRequestRepository.findByOrderIdAndShopIdOrderByCreatedAtAscIdAsc(order.getId(), order.getShop().getId())
+                : List.of();
+
+        List<com.cakeplatform.api.modules.payment.dto.CustomerRefundStatusDTO.CustomerRefundItemDTO> items = requests.stream()
+                .map(r -> com.cakeplatform.api.modules.payment.dto.CustomerRefundStatusDTO.CustomerRefundItemDTO.builder()
+                        .refundRef(r.getRefundRef())
+                        .requestedAmount(r.getRequestedAmount())
+                        .status(r.getStatus())
+                        .reason(r.getReason())
+                        .refundMethod(r.getRefundMethod())
+                        .createdAt(r.getCreatedAt())
+                        .updatedAt(r.getUpdatedAt())
+                        .build())
+                .collect(java.util.stream.Collectors.toList());
+
+        BigDecimal refundableCapacity = summary.getSettledCollections()
+                .subtract(summary.getSettledRefunds())
+                .subtract(summary.getPendingRefundExecution())
+                .max(BigDecimal.ZERO);
+
+        var dto = com.cakeplatform.api.modules.payment.dto.CustomerRefundStatusDTO.builder()
+                .orderNumber(order.getOrderNumber())
+                .orderStatus(order.getOrderStatus())
+                .financialStatus(summary.getFinancialStatus())
+                .totalOrderAmount(order.getTotalAmount())
+                .settledCollections(summary.getSettledCollections())
+                .settledRefunds(summary.getSettledRefunds())
+                .refundableCapacity(refundableCapacity)
+                .refundRequests(items)
+                .build();
+
+        return ResponseEntity.ok(dto);
     }
 }
 

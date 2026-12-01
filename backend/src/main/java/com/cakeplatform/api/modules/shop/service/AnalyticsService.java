@@ -2,16 +2,20 @@ package com.cakeplatform.api.modules.shop.service;
 
 import com.cakeplatform.api.modules.order.Order;
 import com.cakeplatform.api.modules.order.OrderRepository;
+import com.cakeplatform.api.modules.payment.ledger.OrderPaymentTransaction;
+import com.cakeplatform.api.modules.payment.ledger.OrderPaymentTransactionRepository;
 import com.cakeplatform.api.modules.shop.CouponRepository;
 import com.cakeplatform.api.modules.shop.Shop;
 import com.cakeplatform.api.modules.security.ShopAccessValidator;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -20,12 +24,32 @@ import java.time.format.TextStyle;
 import java.util.*;
 
 @Service
-@RequiredArgsConstructor
 public class AnalyticsService {
 
     private final OrderRepository orderRepository;
     private final CouponRepository couponRepository;
     private final ShopAccessValidator shopAccessValidator;
+    private final OrderPaymentTransactionRepository transactionRepository;
+
+    @Autowired
+    public AnalyticsService(
+            OrderRepository orderRepository,
+            CouponRepository couponRepository,
+            ShopAccessValidator shopAccessValidator,
+            OrderPaymentTransactionRepository transactionRepository) {
+        this.orderRepository = orderRepository;
+        this.couponRepository = couponRepository;
+        this.shopAccessValidator = shopAccessValidator;
+        this.transactionRepository = transactionRepository;
+    }
+
+    // Backwards-compatible constructor for existing tests
+    public AnalyticsService(
+            OrderRepository orderRepository,
+            CouponRepository couponRepository,
+            ShopAccessValidator shopAccessValidator) {
+        this(orderRepository, couponRepository, shopAccessValidator, null);
+    }
 
     @Value("${app.business.default-timezone:Asia/Kolkata}")
     private String configuredTimezone;
@@ -49,13 +73,32 @@ public class AnalyticsService {
         // 1. Total lifetime valid order count (excluding abandoned online payments)
         long totalOrders = orderRepository.countVisibleOrdersByShopId(shopId);
 
-        // 2. Realized Lifetime Revenue (Paid & Delivered)
-        BigDecimal totalRevenue = orderRepository.sumRevenueByShopId(shopId);
-        if (totalRevenue == null) {
-            totalRevenue = BigDecimal.ZERO;
+        // 2. Authoritative Ledger Collections (Phase 2.10.8N)
+        BigDecimal grossCollections = transactionRepository.sumAmountByShopIdAndEntryType(shopId, "COLLECTION");
+        if (grossCollections == null) {
+            grossCollections = BigDecimal.ZERO;
         }
 
-        // 2b. Gross Order Value (All confirmed customer orders)
+        BigDecimal correctionReversals = transactionRepository.sumAmountByShopIdAndEntryType(shopId, "CORRECTION_REVERSAL");
+        if (correctionReversals == null) {
+            correctionReversals = BigDecimal.ZERO;
+        }
+
+        BigDecimal settledRefunds = transactionRepository.sumAmountByShopIdAndEntryType(shopId, "REFUND");
+        if (settledRefunds == null) {
+            settledRefunds = BigDecimal.ZERO;
+        }
+
+        BigDecimal settledCollections = grossCollections.subtract(correctionReversals);
+        BigDecimal netCollections = settledCollections.subtract(settledRefunds);
+        if (netCollections.compareTo(BigDecimal.ZERO) < 0) {
+            netCollections = BigDecimal.ZERO;
+        }
+
+        // Backward compatible alias: totalRevenue represents verified ledger net collections
+        BigDecimal totalRevenue = netCollections;
+
+        // 2b. Gross Order Value / GMV (All confirmed customer orders)
         BigDecimal totalGrossSales = orderRepository.sumGrossSalesByShopId(shopId);
         if (totalGrossSales == null) {
             totalGrossSales = BigDecimal.ZERO;
@@ -198,19 +241,30 @@ public class AnalyticsService {
                 ? Math.round((cancelledOrders * 1000.0) / totalStatusOrders) / 10.0
                 : 0.0;
 
-        // 7. Payment Methods Breakdown (COD vs Online / UPI)
-        List<Object[]> paymentRaw = orderRepository.sumRevenueByPaymentMethodForShop(shopId);
+        // 7. Payment Methods Breakdown based on Authoritative Ledger Collections
+        List<Object[]> paymentRaw = transactionRepository.sumCollectionsGroupedByPaymentMethod(shopId);
         List<Map<String, Object>> paymentBreakdown = new ArrayList<>();
         BigDecimal totalPaymentRevenue = BigDecimal.ZERO;
 
         for (Object[] row : paymentRaw) {
-            String method = row[0] != null ? row[0].toString().toUpperCase() : "OTHER";
+            String method = row[0] != null ? row[0].toString().toUpperCase() : "UNKNOWN";
             long count = row[1] != null ? ((Number) row[1]).longValue() : 0;
             BigDecimal rev = row[2] != null ? (BigDecimal) row[2] : BigDecimal.ZERO;
 
             totalPaymentRevenue = totalPaymentRevenue.add(rev);
 
-            String label = method.contains("COD") ? "Cash on Delivery (COD)" : (method.contains("RAZORPAY") || method.contains("ONLINE") ? "Online / UPI" : method);
+            String label;
+            if ("CASH".equals(method)) {
+                label = "Cash on Delivery (COD)";
+            } else if ("ONLINE_GATEWAY".equals(method)) {
+                label = "Online / Razorpay";
+            } else if ("MANUAL_UPI".equals(method)) {
+                label = "Manual UPI";
+            } else if ("CARD_POS".equals(method)) {
+                label = "Card POS";
+            } else {
+                label = method;
+            }
 
             Map<String, Object> pItem = new HashMap<>();
             pItem.put("method", method);
@@ -228,7 +282,7 @@ public class AnalyticsService {
             pItem.put("percentage", pct);
         }
 
-        // 7b. Cash on Delivery (COD) Cash Flow & Settlement Breakdown
+        // 7b. Cash on Delivery (COD) & Online Settlement Breakdown (Ledger Verified)
         List<Object[]> pendingCodRaw = orderRepository.sumPendingCodForShop(shopId);
         BigDecimal pendingCodAmount = BigDecimal.ZERO;
         long pendingCodOrders = 0;
@@ -238,20 +292,21 @@ public class AnalyticsService {
             if (row.length > 1 && row[1] != null) pendingCodOrders = ((Number) row[1]).longValue();
         }
 
-        List<Object[]> collectedCodRaw = orderRepository.sumCollectedCodForShop(shopId);
+        List<Object[]> collectedCodLedger = transactionRepository.sumCollectedByShopIdAndPaymentMethod(shopId, "CASH");
         BigDecimal collectedCodAmount = BigDecimal.ZERO;
         long collectedCodOrders = 0;
-        if (!collectedCodRaw.isEmpty() && collectedCodRaw.get(0) != null) {
-            Object[] row = collectedCodRaw.get(0);
+        if (!collectedCodLedger.isEmpty() && collectedCodLedger.get(0) != null) {
+            Object[] row = collectedCodLedger.get(0);
             if (row.length > 0 && row[0] != null) collectedCodAmount = (BigDecimal) row[0];
             if (row.length > 1 && row[1] != null) collectedCodOrders = ((Number) row[1]).longValue();
         }
 
-        List<Object[]> collectedOnlineRaw = orderRepository.sumCollectedOnlineForShop(shopId);
+        List<Object[]> collectedOnlineLedger = transactionRepository.sumCollectedByShopIdAndPaymentMethodsIn(
+                shopId, List.of("ONLINE_GATEWAY", "MANUAL_UPI", "CARD_POS"));
         BigDecimal onlineCollectedAmount = BigDecimal.ZERO;
         long onlineOrders = 0;
-        if (!collectedOnlineRaw.isEmpty() && collectedOnlineRaw.get(0) != null) {
-            Object[] row = collectedOnlineRaw.get(0);
+        if (!collectedOnlineLedger.isEmpty() && collectedOnlineLedger.get(0) != null) {
+            Object[] row = collectedOnlineLedger.get(0);
             if (row.length > 0 && row[0] != null) onlineCollectedAmount = (BigDecimal) row[0];
             if (row.length > 1 && row[1] != null) onlineOrders = ((Number) row[1]).longValue();
         }
@@ -318,10 +373,14 @@ public class AnalyticsService {
         analytics.put("shopId", shopId);
         analytics.put("range", cleanRange);
         analytics.put("totalOrders", totalOrders);
-        BigDecimal collectedRevenue = calculatedCollectedRevenue.compareTo(BigDecimal.ZERO) > 0 ? calculatedCollectedRevenue : totalRevenue;
-        analytics.put("totalRevenue", collectedRevenue);
-        analytics.put("realizedRevenue", collectedRevenue);
+        BigDecimal collectedRevenue = calculatedCollectedRevenue.compareTo(BigDecimal.ZERO) > 0 ? calculatedCollectedRevenue : netCollections;
+        analytics.put("totalRevenue", netCollections);
+        analytics.put("realizedRevenue", netCollections);
         analytics.put("collectedRevenue", collectedRevenue);
+        analytics.put("grossCollections", grossCollections);
+        analytics.put("correctionReversals", correctionReversals);
+        analytics.put("settledRefunds", settledRefunds);
+        analytics.put("netCollections", netCollections);
         analytics.put("totalGrossSales", totalGrossSales);
         analytics.put("pendingReceivables", pendingCodAmount);
         analytics.put("pendingCodAmount", pendingCodAmount);

@@ -39,6 +39,12 @@ public class SecurityConfig {
     @Value("${app.cors.allowed-origins:http://localhost:3000,http://localhost:3001,http://localhost:3002}")
     private String allowedOriginsConfig;
 
+    @Value("${springdoc.api-docs.enabled:false}")
+    private boolean apiDocsEnabled;
+
+    @Value("${springdoc.swagger-ui.enabled:false}")
+    private boolean swaggerUiEnabled;
+
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http
@@ -89,6 +95,10 @@ public class SecurityConfig {
                         .requestMatchers("/api/documents/secure-view/**").permitAll()
                         .requestMatchers("/ws-endpoint/**").permitAll()
                         .requestMatchers("/error").permitAll()
+                        .requestMatchers("/v3/api-docs", "/v3/api-docs/**")
+                            .access((authentication, context) -> new org.springframework.security.authorization.AuthorizationDecision(apiDocsEnabled))
+                        .requestMatchers("/swagger-ui/**", "/swagger-ui.html")
+                            .access((authentication, context) -> new org.springframework.security.authorization.AuthorizationDecision(swaggerUiEnabled))
                         .anyRequest().authenticated()
                 )
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))

@@ -11,6 +11,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -27,6 +29,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
 public class AnalyticsServiceTest {
 
     @Mock
@@ -37,6 +40,9 @@ public class AnalyticsServiceTest {
 
     @Mock
     private ShopAccessValidator shopAccessValidator;
+
+    @Mock
+    private com.cakeplatform.api.modules.payment.ledger.OrderPaymentTransactionRepository transactionRepository;
 
     @InjectMocks
     private AnalyticsService analyticsService;
@@ -58,22 +64,25 @@ public class AnalyticsServiceTest {
     }
 
     @Test
-    @DisplayName("A-F: Realized Revenue Calculation strictly adheres to single business rule")
+    @DisplayName("Phase 2.10.8N: Realized Revenue Calculation derives strictly from Authoritative Ledger")
     void testRealizedRevenueRule() {
         // Setup Shop A
         when(shopAccessValidator.getValidShopForOwner(1L)).thenReturn(shopA);
         when(orderRepository.countVisibleOrdersByShopId(101L)).thenReturn(6L);
 
-        // Expected Realized Revenue:
-        // Valid Paid order: ₹1000 (INCLUDED)
-        // Delivered order: ₹500 (INCLUDED)
-        // Cancelled order (even if PAID): ₹800 (EXCLUDED)
-        // Refunded order: ₹600 (EXCLUDED)
-        // Failed payment order: ₹400 (EXCLUDED)
-        // Unpaid non-fulfilled order: ₹300 (EXCLUDED)
-        // Net Realized Sum = 1000 + 500 = ₹1500
-        BigDecimal expectedRealizedRevenue = new BigDecimal("1500.00");
-        when(orderRepository.sumRevenueByShopId(101L)).thenReturn(expectedRealizedRevenue);
+        // Authoritative Ledger Collections:
+        // Gross Collections: ₹2000.00
+        // Correction Reversals: ₹100.00
+        // Settled Refunds: ₹400.00
+        // Net Collections = 2000 - 100 - 400 = ₹1500.00
+        BigDecimal grossCollections = new BigDecimal("2000.00");
+        BigDecimal correctionReversals = new BigDecimal("100.00");
+        BigDecimal settledRefunds = new BigDecimal("400.00");
+        BigDecimal expectedNetCollections = new BigDecimal("1500.00");
+
+        when(transactionRepository.sumAmountByShopIdAndEntryType(101L, "COLLECTION")).thenReturn(grossCollections);
+        when(transactionRepository.sumAmountByShopIdAndEntryType(101L, "CORRECTION_REVERSAL")).thenReturn(correctionReversals);
+        when(transactionRepository.sumAmountByShopIdAndEntryType(101L, "REFUND")).thenReturn(settledRefunds);
         when(orderRepository.sumGrossSalesByShopId(anyLong())).thenReturn(new java.math.BigDecimal("5000.00"));
         when(orderRepository.findRecentValidOrders(eq(101L), any(LocalDateTime.class))).thenReturn(Collections.emptyList());
         when(orderRepository.findTopSellingProductsWithRevenueByShopId(eq(101L), any(PageRequest.class))).thenReturn(Collections.emptyList());
@@ -83,8 +92,12 @@ public class AnalyticsServiceTest {
         assertNotNull(result);
         assertEquals(101L, result.get("shopId"));
         assertEquals(6L, result.get("totalOrders"));
-        assertEquals(expectedRealizedRevenue, result.get("totalRevenue"));
-        verify(orderRepository).sumRevenueByShopId(101L);
+        assertEquals(expectedNetCollections, result.get("totalRevenue"));
+        assertEquals(expectedNetCollections, result.get("netCollections"));
+        assertEquals(grossCollections, result.get("grossCollections"));
+        assertEquals(settledRefunds, result.get("settledRefunds"));
+        verify(transactionRepository).sumAmountByShopIdAndEntryType(101L, "COLLECTION");
+        verify(transactionRepository).sumAmountByShopIdAndEntryType(101L, "REFUND");
     }
 
     @Test
@@ -92,7 +105,7 @@ public class AnalyticsServiceTest {
     void testSevenDayVelocityAggregation() {
         when(shopAccessValidator.getValidShopForOwner(1L)).thenReturn(shopA);
         when(orderRepository.countVisibleOrdersByShopId(101L)).thenReturn(2L);
-        when(orderRepository.sumRevenueByShopId(101L)).thenReturn(new BigDecimal("2200.00"));
+        when(transactionRepository.sumAmountByShopIdAndEntryType(101L, "COLLECTION")).thenReturn(new BigDecimal("2200.00"));
         when(orderRepository.sumGrossSalesByShopId(anyLong())).thenReturn(new java.math.BigDecimal("5000.00"));
 
         LocalDate today = LocalDate.now(analyticsService.getOperationalZone());
@@ -148,7 +161,7 @@ public class AnalyticsServiceTest {
     void testTopSellingProducts() {
         when(shopAccessValidator.getValidShopForOwner(1L)).thenReturn(shopA);
         when(orderRepository.countVisibleOrdersByShopId(101L)).thenReturn(10L);
-        when(orderRepository.sumRevenueByShopId(101L)).thenReturn(new BigDecimal("8500.00"));
+        when(transactionRepository.sumAmountByShopIdAndEntryType(101L, "COLLECTION")).thenReturn(new BigDecimal("8500.00"));
         when(orderRepository.sumGrossSalesByShopId(anyLong())).thenReturn(new java.math.BigDecimal("5000.00"));
         when(orderRepository.findRecentValidOrders(eq(101L), any(LocalDateTime.class)))
                 .thenReturn(Collections.emptyList());
@@ -181,7 +194,7 @@ public class AnalyticsServiceTest {
     void testZeroDataBakery() {
         when(shopAccessValidator.getValidShopForOwner(1L)).thenReturn(shopA);
         when(orderRepository.countVisibleOrdersByShopId(101L)).thenReturn(0L);
-        when(orderRepository.sumRevenueByShopId(101L)).thenReturn(BigDecimal.ZERO);
+        when(transactionRepository.sumAmountByShopIdAndEntryType(101L, "COLLECTION")).thenReturn(BigDecimal.ZERO);
         when(orderRepository.sumGrossSalesByShopId(anyLong())).thenReturn(new java.math.BigDecimal("5000.00"));
         when(orderRepository.findRecentValidOrders(eq(101L), any(LocalDateTime.class)))
                 .thenReturn(Collections.emptyList());
@@ -214,7 +227,7 @@ public class AnalyticsServiceTest {
         // Setup Owner 1 -> Shop A (₹1,000, Belgian Chocolate Truffle)
         when(shopAccessValidator.getValidShopForOwner(1L)).thenReturn(shopA);
         when(orderRepository.countVisibleOrdersByShopId(101L)).thenReturn(1L);
-        when(orderRepository.sumRevenueByShopId(101L)).thenReturn(new BigDecimal("1000.00"));
+        when(transactionRepository.sumAmountByShopIdAndEntryType(101L, "COLLECTION")).thenReturn(new BigDecimal("1000.00"));
         when(orderRepository.sumGrossSalesByShopId(anyLong())).thenReturn(new java.math.BigDecimal("5000.00"));
         when(orderRepository.findRecentValidOrders(eq(101L), any(LocalDateTime.class))).thenReturn(Collections.emptyList());
         List<Object[]> mockProductsA = Collections.singletonList(new Object[]{"Belgian Chocolate Truffle", 1L, new java.math.BigDecimal("1200.00")});
@@ -224,7 +237,7 @@ public class AnalyticsServiceTest {
         // Setup Owner 2 -> Shop B (₹5,000, Red Velvet Supreme)
         when(shopAccessValidator.getValidShopForOwner(2L)).thenReturn(shopB);
         when(orderRepository.countVisibleOrdersByShopId(202L)).thenReturn(3L);
-        when(orderRepository.sumRevenueByShopId(202L)).thenReturn(new BigDecimal("5000.00"));
+        when(transactionRepository.sumAmountByShopIdAndEntryType(202L, "COLLECTION")).thenReturn(new BigDecimal("5000.00"));
         when(orderRepository.sumGrossSalesByShopId(anyLong())).thenReturn(new java.math.BigDecimal("5000.00"));
         when(orderRepository.findRecentValidOrders(eq(202L), any(LocalDateTime.class))).thenReturn(Collections.emptyList());
         List<Object[]> mockProductsB = Collections.singletonList(new Object[]{"Red Velvet Supreme", 5L, new java.math.BigDecimal("900.00")});

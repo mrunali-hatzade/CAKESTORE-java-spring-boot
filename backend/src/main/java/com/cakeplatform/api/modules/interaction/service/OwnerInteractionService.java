@@ -292,10 +292,9 @@ public class OwnerInteractionService {
         String paymentMethod = (request != null && request.getPaymentMethod() != null && !request.getPaymentMethod().isBlank())
                 ? request.getPaymentMethod().trim().toUpperCase()
                 : "COD";
-
-        String paymentStatus = (request != null && request.getPaymentStatus() != null && !request.getPaymentStatus().isBlank())
-                ? request.getPaymentStatus().trim().toUpperCase()
-                : ("PAID".equalsIgnoreCase(paymentMethod) || "ADVANCE_PAID".equalsIgnoreCase(paymentMethod) ? "PAID" : "PENDING");
+        if ("PAID".equals(paymentMethod) || "ADVANCE_PAID".equals(paymentMethod)) {
+            paymentMethod = "COD";
+        }
 
         LocalDate deliveryDate = (request != null && request.getDeliveryDate() != null)
                 ? request.getDeliveryDate()
@@ -337,13 +336,11 @@ public class OwnerInteractionService {
         order.setDiscountAmount(BigDecimal.ZERO);
         order.setTotalAmount(totalAmount);
         order.setPaymentMethod(paymentMethod);
-        order.setPaymentStatus(paymentStatus);
+        order.setPaymentStatus("PENDING");
+        order.setFinancialStatus("UNCOLLECTED");
+        order.setPaidAt(null);
+        order.setTransactionId(null);
         order.setOrderStatus("CONFIRMED");
-
-        if ("PAID".equalsIgnoreCase(paymentStatus)) {
-            order.setPaidAt(LocalDateTime.now());
-            order.setTransactionId("CUSTOM_CAKE_CONVERSION");
-        }
 
         // Link registered customer user if exists
         if (userRepository != null && cakeReq.getCustomerEmail() != null && !cakeReq.getCustomerEmail().isBlank()) {

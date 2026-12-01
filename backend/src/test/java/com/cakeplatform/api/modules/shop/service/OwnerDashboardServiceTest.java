@@ -41,6 +41,8 @@ class OwnerDashboardServiceTest {
     @Mock private SubscriptionRepository subscriptionRepository;
     @Mock private CustomCakeRequestRepository customCakeRequestRepository;
     @Mock private ShopAccessValidator shopAccessValidator;
+    @Mock private OperatingHoursService operatingHoursService;
+    @Mock private com.cakeplatform.api.modules.payment.ledger.OrderPaymentTransactionRepository transactionRepository;
 
     @InjectMocks
     private OwnerDashboardService ownerDashboardService;
@@ -95,7 +97,11 @@ class OwnerDashboardServiceTest {
         when(productRepository.countByShopIdAndStatusAndAvailability(shop.getId(), "ACTIVE", true)).thenReturn(8L);
         
 
-        when(orderRepository.sumRevenueForShopByDateRange(eq(shop.getId()), any(), any())).thenReturn(new BigDecimal("1500"));
+        when(orderRepository.countVisibleOrdersByShopId(shop.getId())).thenReturn(2L);
+        when(orderRepository.countPendingOrdersByShopId(shop.getId())).thenReturn(1L);
+        when(transactionRepository.sumAmountByShopIdAndEntryType(shop.getId(), "COLLECTION")).thenReturn(new BigDecimal("1500"));
+        when(transactionRepository.sumAmountByShopIdAndEntryTypeBetween(eq(shop.getId()), eq("COLLECTION"), any(), any())).thenReturn(new BigDecimal("1500"));
+        when(operatingHoursService.resolveZoneId(any())).thenReturn(ZoneId.of("Asia/Kolkata"));
         when(orderRepository.countPendingConfirmationOrdersForShop(shop.getId())).thenReturn(1L);
         when(orderRepository.sumPendingCodForShop(shop.getId())).thenReturn(java.util.Collections.singletonList(new Object[]{new BigDecimal("500"), 1L}));
         when(orderRepository.countDeliveriesForShopByDateRange(eq(shop.getId()), any(), any())).thenReturn(1L);
@@ -134,6 +140,39 @@ class OwnerDashboardServiceTest {
 
         // Assert Unscheduled Deliveries
         assertEquals(2, stats.getUnscheduledTodayDeliveries());
+    }
+
+    @Test
+    void testDashboardStatsPreservesNegativeTodayRevenueWhenRefundsExceedCollections() {
+        when(shopAccessValidator.validateDashboardAccess(1L)).thenReturn(shop);
+        when(productRepository.countByShopId(shop.getId())).thenReturn(10L);
+        when(productRepository.countByShopIdAndStatusAndAvailability(shop.getId(), "ACTIVE", true)).thenReturn(8L);
+        when(orderRepository.countVisibleOrdersByShopId(shop.getId())).thenReturn(2L);
+        when(orderRepository.countPendingOrdersByShopId(shop.getId())).thenReturn(1L);
+
+        // Lifetime collections: Gross 5000, Refunds 1200 -> Net 3800
+        when(transactionRepository.sumAmountByShopIdAndEntryType(shop.getId(), "COLLECTION")).thenReturn(new BigDecimal("5000"));
+        when(transactionRepository.sumAmountByShopIdAndEntryType(shop.getId(), "CORRECTION_REVERSAL")).thenReturn(BigDecimal.ZERO);
+        when(transactionRepository.sumAmountByShopIdAndEntryType(shop.getId(), "REFUND")).thenReturn(new BigDecimal("1200"));
+
+        // Today's collections: Gross 500, Reversals 0, Refunds 1200 -> Net -700
+        when(transactionRepository.sumAmountByShopIdAndEntryTypeBetween(eq(shop.getId()), eq("COLLECTION"), any(), any())).thenReturn(new BigDecimal("500"));
+        when(transactionRepository.sumAmountByShopIdAndEntryTypeBetween(eq(shop.getId()), eq("CORRECTION_REVERSAL"), any(), any())).thenReturn(BigDecimal.ZERO);
+        when(transactionRepository.sumAmountByShopIdAndEntryTypeBetween(eq(shop.getId()), eq("REFUND"), any(), any())).thenReturn(new BigDecimal("1200"));
+
+        when(operatingHoursService.resolveZoneId(any())).thenReturn(ZoneId.of("Asia/Kolkata"));
+        when(orderRepository.countPendingConfirmationOrdersForShop(shop.getId())).thenReturn(0L);
+        when(orderRepository.sumPendingCodForShop(shop.getId())).thenReturn(java.util.Collections.singletonList(new Object[]{BigDecimal.ZERO, 0L}));
+        when(orderRepository.countDeliveriesForShopByDateRange(eq(shop.getId()), any(), any())).thenReturn(0L);
+        when(orderRepository.countUnscheduledDeliveriesForShopByDateRange(eq(shop.getId()), any(), any())).thenReturn(0L);
+        when(customCakeRequestRepository.countByShopIdAndStatus(shop.getId(), "PENDING")).thenReturn(0L);
+
+        OwnerDashboardStatsResponse stats = ownerDashboardService.getDashboardStats(1L);
+
+        // Lifetime total revenue remains non-negative (3800)
+        assertEquals(0, new BigDecimal("3800").compareTo(stats.getTotalRevenue()));
+        // Today's period net collection is legitimately negative (-700)
+        assertEquals(0, new BigDecimal("-700").compareTo(stats.getTodayRevenue()));
     }
 }
 

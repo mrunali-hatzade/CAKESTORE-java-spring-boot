@@ -26,6 +26,9 @@ public class GuestOtpService {
     private final JwtService jwtService;
     private final com.cakeplatform.api.modules.user.UserRepository userRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cakeplatform.api.security.ratelimit.DistributedRateLimitService rateLimitService;
+
     private static final int OTP_LENGTH = 6;
     private static final int OTP_EXPIRY_MINUTES = 10;
     private static final int RESEND_COOLDOWN_SECONDS = 60;
@@ -67,6 +70,15 @@ public class GuestOtpService {
     public com.cakeplatform.api.modules.auth.dto.OtpDeliveryResponse requestOtp(String phoneNumber, String candidateEmail) {
         String normalizedPhone = normalizePhone(phoneNumber);
         if (normalizedPhone == null) throw new RuntimeException("Invalid phone number");
+
+        if (rateLimitService != null) {
+            var decision = rateLimitService.checkRateLimit(
+                    com.cakeplatform.api.security.ratelimit.RateLimitPolicyType.AUTH_IDENTITY,
+                    "otp-req:" + normalizedPhone);
+            if (!decision.allowed()) {
+                throw new RuntimeException("Too many OTP requests for this phone number. Please try again later.");
+            }
+        }
         
         // Prevent revealing if user has orders or not in the HTTP response.
         // For rate limiting and resend cooldown:
@@ -169,6 +181,15 @@ public class GuestOtpService {
     public String verifyOtp(String phoneNumber, String otp) {
         String normalizedPhone = normalizePhone(phoneNumber);
         if (normalizedPhone == null) throw new RuntimeException("Invalid phone number");
+
+        if (rateLimitService != null) {
+            var decision = rateLimitService.checkRateLimit(
+                    com.cakeplatform.api.security.ratelimit.RateLimitPolicyType.AUTH_IDENTITY,
+                    "otp-ver:" + normalizedPhone);
+            if (!decision.allowed()) {
+                throw new RuntimeException("Too many verification attempts. Please wait a minute before trying again.");
+            }
+        }
         
         OtpVerification verification = otpRepository.findTopByPhoneNumberOrderByCreatedAtDesc(normalizedPhone)
                 .orElseThrow(() -> new RuntimeException("Invalid or expired OTP"));

@@ -82,7 +82,7 @@ public class StageFFinalCertificationTest {
 
     @BeforeEach
     void setUp() {
-        orderService = new OrderService(orderRepository, shopAccessValidator, activityLogger, emailService, smsService, customCakeRequestRepository);
+        orderService = new OrderService(orderRepository, shopAccessValidator, activityLogger, emailService, smsService, customCakeRequestRepository, null, null);
         healthController = new HealthController();
 
         ownerA = new User();

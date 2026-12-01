@@ -3,6 +3,7 @@ package com.cakeplatform.api.modules.storefront;
 import com.cakeplatform.api.modules.auth.service.GuestOtpService;
 import com.cakeplatform.api.modules.order.Order;
 import com.cakeplatform.api.modules.order.OrderRepository;
+import com.cakeplatform.api.modules.storefront.dto.StorefrontOrderTrackingResponse;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -41,7 +42,7 @@ public class GuestTrackingController {
     }
 
     @GetMapping("/orders")
-    public ResponseEntity<Page<Order>> getMyOrders(
+    public ResponseEntity<Page<StorefrontOrderTrackingResponse>> getMyOrders(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size
     ) {
@@ -75,9 +76,12 @@ public class GuestTrackingController {
         if (normalizedPhone != null) {
             phone = normalizedPhone;
         }
+        if (phone == null || phone.isBlank()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
 
         Page<Order> orders = orderRepository.findVisibleOrdersByCustomerPhone(phone, PageRequest.of(page, size));
-        return ResponseEntity.ok(orders);
+        return ResponseEntity.ok(orders.map(StorefrontOrderTrackingResponse::from));
     }
 
     @Data

@@ -18,6 +18,8 @@ import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
 
 @Service
 @Slf4j
@@ -202,6 +204,124 @@ public class RazorpayService {
         } catch (RazorpayException e) {
             log.error("Failed to fetch order from Razorpay: {}", e.getMessage());
             throw new IllegalArgumentException("Payment verification failed. Could not verify order details.");
+        }
+    }
+
+    /**
+     * Initiates a refund against a captured gateway payment via Razorpay API.
+     * In unconfigured non-production environments, generates a simulated gateway refund ID.
+     */
+    public String initiateGatewayRefund(String gatewayPaymentId, BigDecimal amount, String reason, String idempotencyKey) {
+        if (gatewayPaymentId == null || gatewayPaymentId.isBlank()) {
+            throw new IllegalArgumentException("Gateway payment ID is required for refund initiation");
+        }
+        if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new IllegalArgumentException("Refund amount must be positive");
+        }
+
+        if (!isConfigured()) {
+            String mockRefundId = "rfnd_mock_" + java.util.UUID.randomUUID().toString().substring(0, 14);
+            log.info("[MOCK/DEV] Initiated simulated Razorpay refund {} for payment {} (amount: ₹{})",
+                    mockRefundId, gatewayPaymentId, amount);
+            return mockRefundId;
+        }
+
+        try {
+            RazorpayClient razorpayClient = new RazorpayClient(getActiveKeyId(), getActiveKeySecret());
+            if (idempotencyKey != null && !idempotencyKey.isBlank()) {
+                Map<String, String> customHeaders = new java.util.HashMap<>();
+                customHeaders.put("X-Refund-Idempotency", idempotencyKey);
+                razorpayClient.addHeaders(customHeaders);
+            }
+            long amountPaise = amount.multiply(BigDecimal.valueOf(100)).setScale(0, RoundingMode.UNNECESSARY).longValueExact();
+
+            JSONObject refundRequest = new JSONObject();
+            refundRequest.put("amount", amountPaise);
+            refundRequest.put("speed", "normal");
+            if (reason != null && !reason.isBlank()) {
+                JSONObject notes = new JSONObject();
+                notes.put("reason", reason);
+                if (idempotencyKey != null) {
+                    notes.put("idempotency_key", idempotencyKey);
+                }
+                refundRequest.put("notes", notes);
+            }
+
+            com.razorpay.Refund refund = razorpayClient.payments.refund(gatewayPaymentId, refundRequest);
+            return refund.get("id");
+        } catch (RazorpayException e) {
+            log.error("Failed to initiate Razorpay refund for payment {}: {}", gatewayPaymentId, e.getMessage());
+            throw new RuntimeException("Gateway refund initiation failed: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Fetches all refunds for a specific payment from Razorpay API.
+     * Used for uncertain outcome recovery and reconciliation.
+     */
+    public List<Map<String, Object>> fetchPaymentRefunds(String gatewayPaymentId) {
+        if (gatewayPaymentId == null || gatewayPaymentId.isBlank()) {
+            return List.of();
+        }
+        if (!isConfigured()) {
+            log.info("[MOCK/DEV] Fetching payment refunds for {} (mock mode: returns empty list)", gatewayPaymentId);
+            return List.of();
+        }
+        try {
+            RazorpayClient razorpayClient = new RazorpayClient(getActiveKeyId(), getActiveKeySecret());
+            List<com.razorpay.Refund> refunds = razorpayClient.payments.fetchAllRefunds(gatewayPaymentId, null);
+            List<Map<String, Object>> result = new java.util.ArrayList<>();
+            if (refunds != null) {
+                for (com.razorpay.Refund r : refunds) {
+                    Map<String, Object> map = new java.util.HashMap<>();
+                    map.put("id", r.get("id"));
+                    map.put("payment_id", r.get("payment_id"));
+                    map.put("amount", r.get("amount"));
+                    map.put("currency", r.get("currency"));
+                    map.put("status", r.get("status"));
+                    if (r.has("notes")) {
+                        map.put("notes", r.get("notes"));
+                    }
+                    result.add(map);
+                }
+            }
+            return result;
+        } catch (RazorpayException e) {
+            log.error("Failed to fetch Razorpay refunds for payment {}: {}", gatewayPaymentId, e.getMessage());
+            throw new RuntimeException("Gateway refund lookup failed: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Fetches details of a specific refund by gateway refund ID from Razorpay.
+     */
+    public Map<String, Object> fetchRefundDetails(String gatewayRefundId) {
+        if (gatewayRefundId == null || gatewayRefundId.isBlank()) {
+            return null;
+        }
+        if (!isConfigured()) {
+            log.info("[MOCK/DEV] Fetching refund details for {} (mock mode)", gatewayRefundId);
+            return null;
+        }
+        try {
+            RazorpayClient razorpayClient = new RazorpayClient(getActiveKeyId(), getActiveKeySecret());
+            com.razorpay.Refund refund = razorpayClient.refunds.fetch(gatewayRefundId);
+            if (refund != null) {
+                Map<String, Object> map = new java.util.HashMap<>();
+                map.put("id", refund.get("id"));
+                map.put("payment_id", refund.get("payment_id"));
+                map.put("amount", refund.get("amount"));
+                map.put("currency", refund.get("currency"));
+                map.put("status", refund.get("status"));
+                if (refund.has("notes")) {
+                    map.put("notes", refund.get("notes"));
+                }
+                return map;
+            }
+            return null;
+        } catch (RazorpayException e) {
+            log.error("Failed to fetch Razorpay refund details for {}: {}", gatewayRefundId, e.getMessage());
+            throw new RuntimeException("Gateway refund details lookup failed: " + e.getMessage(), e);
         }
     }
 

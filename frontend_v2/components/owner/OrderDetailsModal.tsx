@@ -307,7 +307,7 @@ export function OrderDetailsModal({
                         disabled={updatingPaymentId === order.id}
                         value={(order.paymentStatus || '').toUpperCase()}
                         onChange={(e) =>
-                          onUpdatePaymentStatus(order.id, e.target.value as 'PAID' | 'PENDING' | 'REFUNDED')
+                          onUpdatePaymentStatus(order.id, e.target.value as 'PAID' | 'PENDING')
                         }
                         className={`appearance-none pl-2.5 pr-6 py-1 text-xs font-bold rounded-xl border cursor-pointer focus:outline-none transition-colors ${
                           (order.paymentStatus || '').toUpperCase() === 'PAID'
@@ -319,7 +319,6 @@ export function OrderDetailsModal({
                       >
                         <option value="PENDING">Pending</option>
                         <option value="PAID">Paid</option>
-                        <option value="REFUNDED">Refunded</option>
                       </select>
                       <ChevronDown className="absolute right-1.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-owner-muted pointer-events-none" />
                     </div>
@@ -334,27 +333,20 @@ export function OrderDetailsModal({
                   )}
                 </div>
 
-                {/* Refund Due Action Banner for Cancelled + Paid Orders */}
+                {/* Refund Action Notification for Cancelled + Paid Orders */}
                 {(order.orderStatus || order.status || '').toUpperCase() === 'CANCELLED' &&
                   (order.paymentStatus || '').toUpperCase() === 'PAID' && (
-                    <div className="mt-3 p-3 rounded-xl bg-rose-50 border border-rose-200 space-y-2">
+                    <div className="mt-3 p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-2">
                       <div className="flex items-start gap-2">
-                        <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                        <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                         <div>
-                          <p className="text-xs font-bold text-rose-800">Refund Required for Cancelled Order</p>
-                          <p className="text-[11px] text-rose-700">
+                          <p className="text-xs font-bold text-amber-800">Refund Review Required</p>
+                          <p className="text-[11px] text-amber-700">
                             This order was cancelled after payment of ₹{Number(order.totalAmount).toLocaleString('en-IN')} was collected.
+                            Process refunds securely via the dedicated Refund Management API or Owner Refund Panel.
                           </p>
                         </div>
                       </div>
-                      <button
-                        disabled={updatingPaymentId === order.id}
-                        onClick={() => onUpdatePaymentStatus(order.id, 'REFUNDED')}
-                        className="w-full py-1.5 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs transition-colors cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        <span>Record Manual Refund (₹{Number(order.totalAmount).toLocaleString('en-IN')})</span>
-                      </button>
                     </div>
                   )}
 

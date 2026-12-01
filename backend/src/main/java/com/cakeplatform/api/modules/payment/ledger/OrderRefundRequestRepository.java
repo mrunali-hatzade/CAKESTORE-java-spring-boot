@@ -21,6 +21,18 @@ public interface OrderRefundRequestRepository extends JpaRepository<OrderRefundR
 
     Optional<OrderRefundRequest> findByIdempotencyKey(String idempotencyKey);
 
+    Optional<OrderRefundRequest> findByGatewayRefundId(String gatewayRefundId);
+
+    List<OrderRefundRequest> findByShopIdOrderByCreatedAtDescIdDesc(Long shopId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT r FROM OrderRefundRequest r WHERE r.id = :id AND r.shop.id = :shopId")
+    Optional<OrderRefundRequest> findByIdAndShopIdWithLock(@Param("id") Long id, @Param("shopId") Long shopId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT r FROM OrderRefundRequest r WHERE r.gatewayRefundId = :gatewayRefundId")
+    Optional<OrderRefundRequest> findByGatewayRefundIdWithLock(@Param("gatewayRefundId") String gatewayRefundId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT r FROM OrderRefundRequest r WHERE r.id = :id AND r.order.id = :orderId AND r.shop.id = :shopId")
     Optional<OrderRefundRequest> findByIdAndOrderIdAndShopIdWithLock(

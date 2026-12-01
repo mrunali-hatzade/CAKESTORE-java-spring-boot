@@ -15,9 +15,9 @@ import com.cakeplatform.api.modules.subscription.SubscriptionPlan;
 import com.cakeplatform.api.modules.subscription.SubscriptionPlanRepository;
 import com.cakeplatform.api.modules.payment.WebhookEvent;
 import com.cakeplatform.api.modules.payment.WebhookEventRepository;
+import com.cakeplatform.api.modules.payment.ledger.OrderPaymentLedgerService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -31,7 +31,6 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/webhooks")
-@RequiredArgsConstructor
 @Slf4j
 public class WebhookController {
 
@@ -45,6 +44,9 @@ public class WebhookController {
     private final com.cakeplatform.api.modules.notification.AdminNotificationService adminNotificationService;
     private final ActivityLoggerService activityLogger;
     private final WebhookEventRepository webhookEventRepository;
+    private final OrderPaymentLedgerService ledgerService;
+    private final com.cakeplatform.api.modules.payment.ledger.OrderRefundRequestRepository refundRequestRepository;
+    private final com.cakeplatform.api.modules.payment.ledger.OrderPaymentTransactionRepository transactionRepository;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -59,6 +61,54 @@ public class WebhookController {
 
     public void setSmsService(com.cakeplatform.api.modules.notification.SmsService smsService) {
         this.smsService = smsService;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public WebhookController(
+            OrderRepository orderRepository,
+            PaymentRepository paymentRepository,
+            SubscriptionService subscriptionService,
+            ShopRepository shopRepository,
+            RazorpayService razorpayService,
+            NotificationService notificationService,
+            SubscriptionPlanRepository subscriptionPlanRepository,
+            com.cakeplatform.api.modules.notification.AdminNotificationService adminNotificationService,
+            ActivityLoggerService activityLogger,
+            WebhookEventRepository webhookEventRepository,
+            OrderPaymentLedgerService ledgerService,
+            @org.springframework.beans.factory.annotation.Autowired(required = false)
+            com.cakeplatform.api.modules.payment.ledger.OrderRefundRequestRepository refundRequestRepository,
+            @org.springframework.beans.factory.annotation.Autowired(required = false)
+            com.cakeplatform.api.modules.payment.ledger.OrderPaymentTransactionRepository transactionRepository) {
+        this.orderRepository = orderRepository;
+        this.paymentRepository = paymentRepository;
+        this.subscriptionService = subscriptionService;
+        this.shopRepository = shopRepository;
+        this.razorpayService = razorpayService;
+        this.notificationService = notificationService;
+        this.subscriptionPlanRepository = subscriptionPlanRepository;
+        this.adminNotificationService = adminNotificationService;
+        this.activityLogger = activityLogger;
+        this.webhookEventRepository = webhookEventRepository;
+        this.ledgerService = ledgerService;
+        this.refundRequestRepository = refundRequestRepository;
+        this.transactionRepository = transactionRepository;
+    }
+
+    public WebhookController(
+            OrderRepository orderRepository,
+            PaymentRepository paymentRepository,
+            SubscriptionService subscriptionService,
+            ShopRepository shopRepository,
+            RazorpayService razorpayService,
+            NotificationService notificationService,
+            SubscriptionPlanRepository subscriptionPlanRepository,
+            com.cakeplatform.api.modules.notification.AdminNotificationService adminNotificationService,
+            ActivityLoggerService activityLogger,
+            WebhookEventRepository webhookEventRepository) {
+        this(orderRepository, paymentRepository, subscriptionService, shopRepository, razorpayService,
+             notificationService, subscriptionPlanRepository, adminNotificationService, activityLogger,
+             webhookEventRepository, null, null, null);
     }
 
     /**
@@ -120,6 +170,113 @@ public class WebhookController {
                 return ResponseEntity.ok("Webhook ignored (no payload data)");
             }
 
+            // =========================================================================
+            // Event: refund.processed / refund.failed
+            // =========================================================================
+            if ("refund.processed".equals(event) || "refund.failed".equals(event)) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> refundWrapper = (Map<String, Object>) payloadData.get("refund");
+                @SuppressWarnings("unchecked")
+                Map<String, Object> refundEntity = refundWrapper != null ? (Map<String, Object>) refundWrapper.get("entity") : null;
+
+                if (refundEntity != null) {
+                    String refundId = (String) refundEntity.get("id");
+                    String paymentId = (String) refundEntity.get("payment_id");
+                    String refundCurrency = (String) refundEntity.get("currency");
+                    Object refundAmountObj = refundEntity.get("amount");
+                    BigDecimal refundAmount = BigDecimal.ZERO;
+                    if (refundAmountObj != null) {
+                        long paise = refundAmountObj instanceof Number ? ((Number) refundAmountObj).longValue() : Long.parseLong(String.valueOf(refundAmountObj));
+                        refundAmount = BigDecimal.valueOf(paise).divide(BigDecimal.valueOf(100), 2, java.math.RoundingMode.HALF_UP);
+                    }
+
+                    log.info("Processing webhook refund event {}: refundId={}, paymentId={}, currency={}, amount=₹{}",
+                            event, refundId, paymentId, refundCurrency, refundAmount);
+
+                    if (refundRequestRepository != null && ledgerService != null) {
+                        java.util.Optional<com.cakeplatform.api.modules.payment.ledger.OrderRefundRequest> optReq =
+                                refundRequestRepository.findByGatewayRefundId(refundId);
+
+                        // If not yet associated by gatewayRefundId (e.g. webhook arrives before API persistence completes),
+                        // attempt deterministic disambiguation: match paymentId + status + exact requested amount + currency
+                        if (optReq.isEmpty() && paymentId != null && !paymentId.isBlank()) {
+                            final BigDecimal targetAmount = refundAmount;
+                            final String targetCurrency = refundCurrency != null ? refundCurrency.trim().toUpperCase() : "INR";
+
+                            java.util.List<com.cakeplatform.api.modules.payment.ledger.OrderRefundRequest> candidateReqs =
+                                    refundRequestRepository.findAll().stream()
+                                            .filter(r -> {
+                                                if (r.getOriginalCollectionId() == null || transactionRepository == null) return false;
+                                                return transactionRepository.findById(r.getOriginalCollectionId())
+                                                        .map(tx -> paymentId.equals(tx.getGatewayPaymentId()))
+                                                        .orElse(false);
+                                            })
+                                            .filter(r -> "PROCESSING".equals(r.getStatus()) || "APPROVED".equals(r.getStatus()))
+                                            .filter(r -> r.getGatewayRefundId() == null || r.getGatewayRefundId().isBlank() || refundId.equals(r.getGatewayRefundId()))
+                                            .filter(r -> targetAmount.compareTo(BigDecimal.ZERO) <= 0 || targetAmount.compareTo(r.getRequestedAmount()) == 0)
+                                            .filter(r -> r.getCurrency() == null || targetCurrency.equalsIgnoreCase(r.getCurrency()))
+                                            .collect(java.util.stream.Collectors.toList());
+
+                            if (candidateReqs.size() == 1) {
+                                optReq = java.util.Optional.of(candidateReqs.get(0));
+                                log.info("Disambiguated and recovered refund request #{} for gatewayRefundId {} via paymentId {}",
+                                        optReq.get().getId(), refundId, paymentId);
+                            } else if (candidateReqs.size() > 1) {
+                                log.warn("Ambiguous webhook refund event {}: Found {} candidate refund requests for paymentId {} and amount ₹{}. Withholding settlement for manual reconciliation.",
+                                        event, candidateReqs.size(), paymentId, targetAmount);
+                                activityLogger.logActivity(null, null, "AMBIGUOUS_REFUND_WEBHOOK_DISCREPANCY", "WEBHOOK", null,
+                                        "Ambiguous candidates (" + candidateReqs.size() + ") for refundId " + refundId + ", paymentId " + paymentId);
+                                return ResponseEntity.ok("Webhook acknowledged (ambiguous refund candidates flagged for reconciliation)");
+                            }
+                        }
+
+                        if (optReq.isPresent()) {
+                            com.cakeplatform.api.modules.payment.ledger.OrderRefundRequest req = optReq.get();
+                            Long shopId = req.getShop().getId();
+                            Long orderId = req.getOrder().getId();
+
+                            if ("refund.processed".equals(event)) {
+                                // Guard against webhook arriving for already settled refund
+                                if ("SETTLED".equalsIgnoreCase(req.getStatus())) {
+                                    log.info("Webhook idempotency: Refund request #{} already SETTLED. Skipping duplicate.", req.getId());
+                                    return ResponseEntity.ok("Webhook processed (idempotent duplicate refund)");
+                                }
+                                // Guard against webhook arriving for cancelled or rejected refund
+                                if ("CANCELLED".equalsIgnoreCase(req.getStatus()) || "REJECTED".equalsIgnoreCase(req.getStatus())) {
+                                    log.warn("Webhook warning: refund.processed arrived for {} refund request #{}. Flagging discrepancy.",
+                                            req.getStatus(), req.getId());
+                                    activityLogger.logActivity(null, shopId, "REFUND_ON_" + req.getStatus() + "_DISCREPANCY", "ORDER", orderId, "RefundId: " + refundId);
+                                    return ResponseEntity.ok("Webhook processed (discrepancy flagged)");
+                                }
+
+                                String idempotencyKey = "GATEWAY_REFUND_SETTLE_" + refundId;
+                                ledgerService.executeRefund(
+                                        shopId,
+                                        orderId,
+                                        req.getId(),
+                                        refundAmount.compareTo(BigDecimal.ZERO) > 0 ? refundAmount : req.getRequestedAmount(),
+                                        refundId,
+                                        "Razorpay webhook refund.processed",
+                                        idempotencyKey,
+                                        null
+                                );
+                                activityLogger.logActivity(null, shopId, "REFUND_SETTLED_WEBHOOK", "ORDER", orderId, "RefundId: " + refundId);
+                            } else {
+                                String failureMsg = "Gateway refund failed";
+                                if (refundEntity.containsKey("error_description")) {
+                                    failureMsg = String.valueOf(refundEntity.get("error_description"));
+                                }
+                                ledgerService.markRefundFailed(shopId, orderId, req.getId(), failureMsg);
+                                activityLogger.logActivity(null, shopId, "REFUND_FAILED_WEBHOOK", "ORDER", orderId, "RefundId: " + refundId + " - " + failureMsg);
+                            }
+                        } else {
+                            log.warn("Webhook refund event {} received for unknown gatewayRefundId: {}", event, refundId);
+                        }
+                    }
+                    return ResponseEntity.ok("Webhook processed (refund event)");
+                }
+            }
+
             @SuppressWarnings("unchecked")
             Map<String, Object> paymentWrapper = (Map<String, Object>) payloadData.get("payment");
             if (paymentWrapper == null) {
@@ -160,8 +317,24 @@ public class WebhookController {
                             .or(() -> orderRepository.findByOrderNumber(finalOrderNumber))
                             .orElse(null);
                     if (order != null) {
-                        // Idempotency check: if order is already PAID, do nothing
+                        boolean wasCancelled = "CANCELLED".equalsIgnoreCase(order.getOrderStatus());
+
+                        // Idempotency check: if order is already PAID, ensure ledger collection exists idempotently and return
                         if ("PAID".equalsIgnoreCase(order.getPaymentStatus())) {
+                            if (ledgerService != null) {
+                                String idempotencyKey = "GATEWAY_VERIFY_" + transactionId;
+                                ledgerService.recordVerifiedGatewayCollection(
+                                        order.getShop().getId(),
+                                        order.getId(),
+                                        order.getTotalAmount(),
+                                        "RAZORPAY",
+                                        razorpayOrderId,
+                                        transactionId,
+                                        idempotencyKey,
+                                        java.time.Instant.now(),
+                                        wasCancelled ? "Razorpay webhook duplicate delivery on cancelled order" : "Razorpay webhook duplicate delivery (order already paid)"
+                                );
+                            }
                             log.info("Webhook idempotency: Order {} is already marked PAID. Skipping duplicate update.", orderNumber);
                             return ResponseEntity.ok("Webhook processed (idempotent, order already paid)");
                         }
@@ -208,8 +381,6 @@ public class WebhookController {
                             return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("Currency mismatch");
                         }
 
-                        boolean wasCancelled = "CANCELLED".equalsIgnoreCase(order.getOrderStatus());
-
                         order.setPaymentStatus("PAID");
                         order.setTransactionId(transactionId);
                         order.setPaidAt(LocalDateTime.now());
@@ -228,6 +399,22 @@ public class WebhookController {
 
                         // Save Payment record idempotently with unique constraint race protection
                         savePaymentRecordIdempotent(order, transactionId, razorpayOrderId);
+
+                        // Record collection in the immutable retail payment ledger (V60)
+                        if (ledgerService != null) {
+                            String idempotencyKey = "GATEWAY_VERIFY_" + transactionId;
+                            ledgerService.recordVerifiedGatewayCollection(
+                                    order.getShop().getId(),
+                                    order.getId(),
+                                    order.getTotalAmount(),
+                                    "RAZORPAY",
+                                    razorpayOrderId,
+                                    transactionId,
+                                    idempotencyKey,
+                                    java.time.Instant.now(),
+                                    wasCancelled ? "Razorpay webhook payment captured on cancelled order" : "Razorpay webhook payment.captured"
+                            );
+                        }
 
                         if (!wasCancelled) {
                             // Normal active order confirmed: Notify bakery owner

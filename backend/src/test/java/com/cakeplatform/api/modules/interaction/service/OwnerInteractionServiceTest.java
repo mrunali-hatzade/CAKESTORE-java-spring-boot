@@ -204,4 +204,42 @@ class OwnerInteractionServiceTest {
                 service.convertToOrder(1L, 40L, null));
         assertTrue(ex.getMessage().contains("already been converted"));
     }
+
+    // ------------------------------------------------------------
+    // 6. Adversarial paymentStatus injection containment (Phase 2.10.8M)
+    // ------------------------------------------------------------
+    @Test
+    void convertToOrder_adversarialPaymentStatusPaid_strictlyInitializesAsPendingAndUncollected() {
+        CustomCakeRequest req = new CustomCakeRequest();
+        req.setId(50L);
+        req.setShop(mockShop);
+        req.setCustomerName("Adversarial Client");
+        req.setCustomerEmail("adversary@example.com");
+        when(customCakeRequestRepository.findByIdAndShopId(eq(50L), eq(mockShop.getId()))).thenReturn(Optional.of(req));
+
+        org.mockito.ArgumentCaptor<Order> orderCaptor = org.mockito.ArgumentCaptor.forClass(Order.class);
+        when(orderRepository.save(orderCaptor.capture())).thenAnswer(invocation -> {
+            Order o = invocation.getArgument(0);
+            o.setId(500L);
+            o.setOrderNumber("ORD-ADV-001");
+            return o;
+        });
+        when(orderRepository.findById(eq(500L))).thenReturn(Optional.empty());
+
+        ConvertToOrderRequest convReq = new ConvertToOrderRequest();
+        convReq.setAgreedPrice(BigDecimal.valueOf(3500));
+        convReq.setPaymentMethod("ADVANCE_PAID");
+        convReq.setPaymentStatus("PAID"); // Adversarial attempt to force PAID state
+
+        var response = service.convertToOrder(1L, 50L, convReq);
+
+        assertNotNull(response);
+        assertEquals("PENDING", response.getPaymentStatus());
+
+        Order saved = orderCaptor.getValue();
+        assertEquals("PENDING", saved.getPaymentStatus(), "Converted order must strictly initialize as PENDING");
+        assertEquals("UNCOLLECTED", saved.getFinancialStatus(), "Converted order must strictly initialize as UNCOLLECTED");
+        assertNull(saved.getPaidAt(), "Converted order paidAt must be null");
+        assertNull(saved.getTransactionId(), "Fake CUSTOM_CAKE_CONVERSION transaction ID must not be set");
+    }
 }

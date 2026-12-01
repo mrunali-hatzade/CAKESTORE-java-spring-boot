@@ -274,12 +274,6 @@ export const storefrontApi = {
     return apiClient.post(`/api/storefront/shops/${shopId}/orders`, payload);
   },
 
-  getGuestOrder: async (orderNumber: string, emailOrPhone: string): Promise<any> => {
-    return apiClient.get(`/api/storefront/orders/guest/${orderNumber}`, {
-      params: { emailOrPhone },
-    });
-  },
-
   getShopDeliverySlots: async (shopId: number | string, date?: string): Promise<any[]> => {
     try {
       const params = date ? { date } : {};

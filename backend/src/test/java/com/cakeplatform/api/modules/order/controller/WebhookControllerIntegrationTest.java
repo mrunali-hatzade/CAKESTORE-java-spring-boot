@@ -32,6 +32,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -58,6 +59,12 @@ public class WebhookControllerIntegrationTest {
     @Autowired
     private WebhookEventRepository webhookEventRepository;
 
+    @Autowired
+    private com.cakeplatform.api.modules.payment.ledger.OrderPaymentTransactionRepository transactionRepository;
+
+    @Autowired
+    private com.cakeplatform.api.modules.payment.ledger.OrderPaymentReconciliationRepository reconciliationRepository;
+
     @MockBean
     private RazorpayService razorpayService; // mock signature verification & secret handling
 
@@ -80,58 +87,55 @@ public class WebhookControllerIntegrationTest {
     private String orderNumber;
     private String razorpayOrderId;
     private String transactionId;
+    private Shop testShop;
 
     @BeforeEach
     public void setUp() {
         long timestamp = System.currentTimeMillis();
-        eventId = "evt_" + timestamp;
-        orderNumber = "ORD-" + timestamp;
-        razorpayOrderId = "order_" + timestamp;
-        transactionId = "pay_" + timestamp;
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        eventId = "evt_" + timestamp + "_" + suffix;
+        orderNumber = "ORD-" + timestamp + "-" + suffix;
+        razorpayOrderId = "order_" + timestamp + "_" + suffix;
+        transactionId = "pay_" + timestamp + "_" + suffix;
 
         // Ensure razorpay service behaves as if secret is configured and signature is valid.
         Mockito.when(razorpayService.getWebhookSecret()).thenReturn("test_secret");
         Mockito.when(razorpayService.verifyWebhookSignature(Mockito.anyString(), Mockito.anyString()))
                 .thenReturn(true);
 
-        webhookEventRepository.deleteAll();
-        paymentRepository.deleteAll();
-        orderRepository.deleteAll();
-        userRepository.deleteAll();
-        shopRepository.deleteAll();
-
         User owner = new User();
-        owner.setEmail("owner" + System.currentTimeMillis() + "@test.com");
+        owner.setEmail("owner" + suffix + "@test.com");
         owner.setRole(UserRole.SHOP_OWNER);
-        owner.setMobile(java.util.UUID.randomUUID().toString().substring(0, 10));
+        owner.setMobile("9" + suffix.replaceAll("[^0-9]", "1").substring(0, 8) + "0");
         owner.setFullName("First Last");
         owner.setPasswordHash("pass");
         owner = userRepository.saveAndFlush(owner);
 
         Shop shop = new Shop();
-        shop.setBusinessName("Test Shop");
+        shop.setBusinessName("Test Shop " + suffix);
         shop.setOwner(owner);
         shop.setPhone("1234567890");
         shop.setAddressLine1("Address");
         shop.setCity("City");
         shop.setState("State");
         shop.setPincode("123456");
-        shop = shopRepository.saveAndFlush(shop);
-
-        // Clean repositories before each test.
-        paymentRepository.deleteAll();
-        orderRepository.deleteAll();
-        webhookEventRepository.deleteAll();
+        testShop = shopRepository.saveAndFlush(shop);
     }
 
     private String buildPayload(String event) {
+        return buildCustomPayload(event, transactionId, razorpayOrderId, 105000L, "INR", orderNumber);
+    }
+
+    private String buildCustomPayload(String event, String txId, String rzpOrderId, Long amountPaise, String currency, String ordNum) {
         Map<String, Object> entity = new HashMap<>();
-        entity.put("id", transactionId);
-        entity.put("order_id", razorpayOrderId);
-        entity.put("amount", 105000L); // paise (₹1050)
-        entity.put("currency", "INR");
+        entity.put("id", txId);
+        entity.put("order_id", rzpOrderId);
+        entity.put("amount", amountPaise);
+        entity.put("currency", currency);
         Map<String, Object> notes = new HashMap<>();
-        notes.put("internal_order_number", orderNumber);
+        if (ordNum != null) {
+            notes.put("internal_order_number", ordNum);
+        }
         entity.put("notes", notes);
         Map<String, Object> payment = new HashMap<>();
         payment.put("entity", entity);
@@ -156,7 +160,7 @@ public class WebhookControllerIntegrationTest {
         order.setOrderStatus("NEW");
         order.setTotalAmount(new BigDecimal("1050"));
         order.setSubtotal(new BigDecimal("1050"));
-        order.setShop(shopRepository.findAll().get(0));
+        order.setShop(testShop);
         orderRepository.save(order);
 
         String payload = buildPayload("payment.captured");
@@ -176,6 +180,16 @@ public class WebhookControllerIntegrationTest {
         org.assertj.core.api.Assertions.assertThat(updated.getOrderStatus()).isEqualTo("CONFIRMED");
         org.assertj.core.api.Assertions.assertThat(paymentRepository.findByProviderPaymentId(transactionId)).isPresent();
         org.assertj.core.api.Assertions.assertThat(webhookEventRepository.existsByEventId(eventId)).isTrue();
+
+        // Verify modern retail payment ledger collection and reconciliation
+        var ledgerTx = transactionRepository.findByGatewayProviderAndGatewayPaymentIdAndEntryType("RAZORPAY", transactionId, "COLLECTION");
+        org.assertj.core.api.Assertions.assertThat(ledgerTx).isPresent();
+        org.assertj.core.api.Assertions.assertThat(ledgerTx.get().getAmount()).isEqualByComparingTo(new BigDecimal("1050"));
+        org.assertj.core.api.Assertions.assertThat(ledgerTx.get().getOrder().getId()).isEqualTo(updated.getId());
+        org.assertj.core.api.Assertions.assertThat(ledgerTx.get().getShop().getId()).isEqualTo(updated.getShop().getId());
+        org.assertj.core.api.Assertions.assertThat(ledgerTx.get().getProvenance()).isEqualTo("VERIFIED_GATEWAY");
+        org.assertj.core.api.Assertions.assertThat(ledgerTx.get().getIdempotencyKey()).isEqualTo("GATEWAY_VERIFY_" + transactionId);
+        org.assertj.core.api.Assertions.assertThat(updated.getFinancialStatus()).isEqualTo("SETTLED");
     }
 
     @Test
@@ -191,10 +205,13 @@ public class WebhookControllerIntegrationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(content().string(containsString("Invalid webhook signature")));
 
-        // Ensure nothing was persisted
-        org.assertj.core.api.Assertions.assertThat(orderRepository.count()).isZero();
-        org.assertj.core.api.Assertions.assertThat(paymentRepository.count()).isZero();
-        org.assertj.core.api.Assertions.assertThat(webhookEventRepository.count()).isZero();
+        // Ensure nothing was persisted for this webhook delivery
+        org.assertj.core.api.Assertions.assertThat(orderRepository.findByOrderNumber(orderNumber)).isEmpty();
+        org.assertj.core.api.Assertions.assertThat(paymentRepository.findByProviderPaymentId(transactionId)).isEmpty();
+        org.assertj.core.api.Assertions.assertThat(webhookEventRepository.existsByEventId(eventId)).isFalse();
+        org.assertj.core.api.Assertions.assertThat(
+                transactionRepository.findByGatewayProviderAndGatewayPaymentIdAndEntryType("RAZORPAY", transactionId, "COLLECTION")
+        ).isEmpty();
     }
 
     @Test
@@ -206,7 +223,7 @@ public class WebhookControllerIntegrationTest {
         order.setOrderStatus("NEW");
         order.setTotalAmount(new BigDecimal("1050"));
         order.setSubtotal(new BigDecimal("1050"));
-        order.setShop(shopRepository.findAll().get(0));
+        order.setShop(testShop);
         orderRepository.save(order);
         String payload = buildPayload("payment.captured");
         mockMvc.perform(post("/api/webhooks/razorpay")
@@ -225,8 +242,17 @@ public class WebhookControllerIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("duplicate")));
 
-        // Verify only one payment record exists
-        org.assertj.core.api.Assertions.assertThat(paymentRepository.findAll()).hasSize(1);
+        // Verify only one payment record exists for this payment ID
+        org.assertj.core.api.Assertions.assertThat(paymentRepository.findByProviderPaymentId(transactionId)).isPresent();
+        org.assertj.core.api.Assertions.assertThat(
+                paymentRepository.findAll().stream().filter(p -> transactionId.equals(p.getProviderPaymentId())).count()
+        ).isEqualTo(1);
+        org.assertj.core.api.Assertions.assertThat(
+                transactionRepository.findByGatewayProviderAndGatewayPaymentIdAndEntryType("RAZORPAY", transactionId, "COLLECTION")
+        ).isPresent();
+        org.assertj.core.api.Assertions.assertThat(
+                transactionRepository.findAll().stream().filter(t -> transactionId.equals(t.getGatewayPaymentId())).count()
+        ).isEqualTo(1);
     }
 
     @Test
@@ -241,7 +267,7 @@ public class WebhookControllerIntegrationTest {
         order.setOrderStatus("NEW");
         order.setTotalAmount(new BigDecimal("1050"));
         order.setSubtotal(new BigDecimal("1050"));
-        order.setShop(shopRepository.findAll().get(0));
+        order.setShop(testShop);
         orderRepository.save(order);
         String payload = buildPayload("payment.captured");
 
@@ -252,11 +278,181 @@ public class WebhookControllerIntegrationTest {
                 .content(payload))
                 .andExpect(status().isInternalServerError());
 
-        // Verify that the order update, payment, and webhook event rolled back.
+        // Verify that the order update, payment, ledger transaction, and webhook event rolled back.
         Order savedOrder = orderRepository.findByOrderNumber(orderNumber).orElseThrow();
         org.assertj.core.api.Assertions.assertThat(savedOrder.getPaymentStatus()).isEqualTo("PENDING");
-        org.assertj.core.api.Assertions.assertThat(paymentRepository.count()).isZero();
+        org.assertj.core.api.Assertions.assertThat(paymentRepository.findByProviderPaymentId(transactionId)).isEmpty();
+        org.assertj.core.api.Assertions.assertThat(
+                transactionRepository.findByGatewayProviderAndGatewayPaymentIdAndEntryType("RAZORPAY", transactionId, "COLLECTION")
+        ).isEmpty();
         org.assertj.core.api.Assertions.assertThat(webhookEventRepository.existsByEventId(eventId)).isFalse();
+    }
+
+    @Test
+    public void testPaymentOnCancelledOrderPreservesCancelledStatusAndRecordsDiscrepancy() throws Exception {
+        Order order = new Order();
+        order.setOrderNumber(orderNumber);
+        order.setPaymentStatus("PENDING");
+        order.setOrderStatus("CANCELLED");
+        order.setTotalAmount(new BigDecimal("1050"));
+        order.setSubtotal(new BigDecimal("1050"));
+        order.setShop(testShop);
+        orderRepository.save(order);
+
+        String payload = buildPayload("payment.captured");
+
+        mockMvc.perform(post("/api/webhooks/razorpay")
+                .header("X-Razorpay-Signature", "valid_sig")
+                .header("X-Razorpay-Event-Id", eventId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(payload))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("reconciliation")));
+
+        Order updated = orderRepository.findByOrderNumber(orderNumber).orElseThrow();
+        org.assertj.core.api.Assertions.assertThat(updated.getOrderStatus()).isEqualTo("CANCELLED");
+        org.assertj.core.api.Assertions.assertThat(updated.getPaymentStatus()).isEqualTo("PAID");
+        org.assertj.core.api.Assertions.assertThat(updated.getFinancialStatus()).isEqualTo("RECONCILIATION_REQUIRED");
+
+        var ledgerTx = transactionRepository.findByGatewayProviderAndGatewayPaymentIdAndEntryType("RAZORPAY", transactionId, "COLLECTION");
+        org.assertj.core.api.Assertions.assertThat(ledgerTx).isPresent();
+        org.assertj.core.api.Assertions.assertThat(ledgerTx.get().getProvenance()).isEqualTo("VERIFIED_GATEWAY");
+
+        var rec = reconciliationRepository.findByTransactionId(ledgerTx.get().getId());
+        org.assertj.core.api.Assertions.assertThat(rec).isPresent();
+        org.assertj.core.api.Assertions.assertThat(rec.get().getStatus()).isEqualTo("DISCREPANCY");
+    }
+
+    @Test
+    public void testOrderAlreadyPaidByCustomerVerificationReplaysIdempotentlyInLedger() throws Exception {
+        // Arrange: order is already marked PAID
+        Order order = new Order();
+        order.setOrderNumber(orderNumber);
+        order.setPaymentStatus("PAID");
+        order.setOrderStatus("CONFIRMED");
+        order.setTotalAmount(new BigDecimal("1050"));
+        order.setSubtotal(new BigDecimal("1050"));
+        order.setTransactionId(transactionId);
+        order.setShop(testShop);
+        order = orderRepository.save(order);
+
+        // Pre-existing ledger entry (simulating customer checkout verification completed first)
+        com.cakeplatform.api.modules.payment.ledger.OrderPaymentTransaction preTx = new com.cakeplatform.api.modules.payment.ledger.OrderPaymentTransaction();
+        preTx.setTransactionRef("TXN-PRE-" + System.currentTimeMillis() + "-" + UUID.randomUUID().toString().substring(0, 5));
+        preTx.setOrder(order);
+        preTx.setShop(order.getShop());
+        preTx.setAmount(new BigDecimal("1050.00"));
+        preTx.setCurrency("INR");
+        preTx.setEntryType("COLLECTION");
+        preTx.setPaymentMethod("ONLINE_GATEWAY");
+        preTx.setGatewayProvider("RAZORPAY");
+        preTx.setGatewayOrderId(razorpayOrderId);
+        preTx.setGatewayPaymentId(transactionId);
+        preTx.setIdempotencyKey("GATEWAY_VERIFY_" + transactionId);
+        preTx.setProvenance("VERIFIED_GATEWAY");
+        preTx.setEffectiveAt(java.time.Instant.now());
+        transactionRepository.saveAndFlush(preTx);
+
+        String payload = buildPayload("payment.captured");
+
+        // Act
+        mockMvc.perform(post("/api/webhooks/razorpay")
+                .header("X-Razorpay-Signature", "valid_sig")
+                .header("X-Razorpay-Event-Id", eventId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(payload))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("order already paid")));
+
+        // Assert exactly one collection remains in the ledger for this payment ID
+        org.assertj.core.api.Assertions.assertThat(
+                transactionRepository.findAll().stream().filter(t -> transactionId.equals(t.getGatewayPaymentId())).count()
+        ).isEqualTo(1);
+    }
+
+    @Test
+    public void testAmountMismatchRejectsAndDoesNotRecordInLedger() throws Exception {
+        Order order = new Order();
+        order.setOrderNumber(orderNumber);
+        order.setPaymentStatus("PENDING");
+        order.setOrderStatus("NEW");
+        order.setTotalAmount(new BigDecimal("1050"));
+        order.setSubtotal(new BigDecimal("1050"));
+        order.setShop(testShop);
+        orderRepository.save(order);
+
+        // 500.00 INR (50000 paise) instead of 1050.00 INR (105000 paise)
+        String payload = buildCustomPayload("payment.captured", transactionId, razorpayOrderId, 50000L, "INR", orderNumber);
+
+        mockMvc.perform(post("/api/webhooks/razorpay")
+                .header("X-Razorpay-Signature", "valid_sig")
+                .header("X-Razorpay-Event-Id", eventId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(payload))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(containsString("Amount mismatch")));
+
+        org.assertj.core.api.Assertions.assertThat(
+                transactionRepository.findByGatewayProviderAndGatewayPaymentIdAndEntryType("RAZORPAY", transactionId, "COLLECTION")
+        ).isEmpty();
+        org.assertj.core.api.Assertions.assertThat(paymentRepository.findByProviderPaymentId(transactionId)).isEmpty();
+        Order unaffected = orderRepository.findByOrderNumber(orderNumber).orElseThrow();
+        org.assertj.core.api.Assertions.assertThat(unaffected.getPaymentStatus()).isEqualTo("PENDING");
+    }
+
+    @Test
+    public void testCurrencyMismatchRejectsAndDoesNotRecordInLedger() throws Exception {
+        Order order = new Order();
+        order.setOrderNumber(orderNumber);
+        order.setPaymentStatus("PENDING");
+        order.setOrderStatus("NEW");
+        order.setTotalAmount(new BigDecimal("1050"));
+        order.setSubtotal(new BigDecimal("1050"));
+        order.setShop(testShop);
+        orderRepository.save(order);
+
+        String payload = buildCustomPayload("payment.captured", transactionId, razorpayOrderId, 105000L, "USD", orderNumber);
+
+        mockMvc.perform(post("/api/webhooks/razorpay")
+                .header("X-Razorpay-Signature", "valid_sig")
+                .header("X-Razorpay-Event-Id", eventId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(payload))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(containsString("Currency mismatch")));
+
+        org.assertj.core.api.Assertions.assertThat(
+                transactionRepository.findByGatewayProviderAndGatewayPaymentIdAndEntryType("RAZORPAY", transactionId, "COLLECTION")
+        ).isEmpty();
+        org.assertj.core.api.Assertions.assertThat(paymentRepository.findByProviderPaymentId(transactionId)).isEmpty();
+    }
+
+    @Test
+    public void testCodWithoutOnlineInitiationRejectsAndDoesNotRecordInLedger() throws Exception {
+        Order order = new Order();
+        order.setOrderNumber(orderNumber);
+        order.setPaymentStatus("PENDING");
+        order.setPaymentMethod("COD");
+        order.setOrderStatus("NEW");
+        order.setTotalAmount(new BigDecimal("1050"));
+        order.setSubtotal(new BigDecimal("1050"));
+        order.setShop(testShop);
+        orderRepository.save(order);
+
+        String payload = buildPayload("payment.captured");
+
+        mockMvc.perform(post("/api/webhooks/razorpay")
+                .header("X-Razorpay-Signature", "valid_sig")
+                .header("X-Razorpay-Event-Id", eventId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(payload))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(containsString("Order is not initiated for online payment")));
+
+        org.assertj.core.api.Assertions.assertThat(
+                transactionRepository.findByGatewayProviderAndGatewayPaymentIdAndEntryType("RAZORPAY", transactionId, "COLLECTION")
+        ).isEmpty();
+        org.assertj.core.api.Assertions.assertThat(paymentRepository.findByProviderPaymentId(transactionId)).isEmpty();
     }
 
     @Test
@@ -270,7 +466,7 @@ public class WebhookControllerIntegrationTest {
         order.setOrderStatus("NEW");
         order.setTotalAmount(new BigDecimal("1050"));
         order.setSubtotal(new BigDecimal("1050"));
-        order.setShop(shopRepository.findAll().get(0));
+        order.setShop(testShop);
         orderRepository.save(order);
         String payload = buildPayload("payment.captured");
         mockMvc.perform(post("/api/webhooks/razorpay")
@@ -293,8 +489,14 @@ public class WebhookControllerIntegrationTest {
 
         // Verify successful processing.
         org.assertj.core.api.Assertions.assertThat(orderRepository.findByOrderNumber(orderNumber)).isPresent();
-        org.assertj.core.api.Assertions.assertThat(paymentRepository.findAll()).hasSize(1);
+        org.assertj.core.api.Assertions.assertThat(paymentRepository.findByProviderPaymentId(transactionId)).isPresent();
+        org.assertj.core.api.Assertions.assertThat(
+                paymentRepository.findAll().stream().filter(p -> transactionId.equals(p.getProviderPaymentId())).count()
+        ).isEqualTo(1);
         org.assertj.core.api.Assertions.assertThat(webhookEventRepository.existsByEventId(eventId)).isTrue();
+        org.assertj.core.api.Assertions.assertThat(
+                transactionRepository.findByGatewayProviderAndGatewayPaymentIdAndEntryType("RAZORPAY", transactionId, "COLLECTION")
+        ).isPresent();
     }
 
     @Test
@@ -306,7 +508,7 @@ public class WebhookControllerIntegrationTest {
         order.setOrderStatus("NEW");
         order.setTotalAmount(new BigDecimal("1050"));
         order.setSubtotal(new BigDecimal("1050"));
-        order.setShop(shopRepository.findAll().get(0));
+        order.setShop(testShop);
         orderRepository.save(order);
         String payload = buildPayload("payment.captured");
 
@@ -332,9 +534,14 @@ public class WebhookControllerIntegrationTest {
         latch.await();
         executor.shutdown();
 
-        // Only one payment record should exist.
-        org.assertj.core.api.Assertions.assertThat(paymentRepository.findAll()).hasSize(1);
+        // Only one payment record should exist for this payment.
+        org.assertj.core.api.Assertions.assertThat(
+                paymentRepository.findAll().stream().filter(p -> transactionId.equals(p.getProviderPaymentId())).count()
+        ).isEqualTo(1);
         // Webhook event should exist only once.
-        org.assertj.core.api.Assertions.assertThat(webhookEventRepository.count()).isEqualTo(1);
+        org.assertj.core.api.Assertions.assertThat(webhookEventRepository.existsByEventId(eventId)).isTrue();
+        org.assertj.core.api.Assertions.assertThat(
+                transactionRepository.findAll().stream().filter(t -> transactionId.equals(t.getGatewayPaymentId())).count()
+        ).isEqualTo(1);
     }
 }

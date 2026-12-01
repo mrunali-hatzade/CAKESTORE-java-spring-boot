@@ -229,12 +229,13 @@ public class RetailPaymentLedgerPostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("7. recordVerifiedGatewayCollection records immutable transaction, MATCHED reconciliation, and SETTLED status")
+    @DisplayName("7. recordVerifiedGatewayCollection: consistent replay is idempotent, conflicting replay is rejected safely")
     void recordVerifiedGatewayCollection_realPostgresExecution() {
         String payId = "pay_test_" + UUID.randomUUID().toString().substring(0, 8);
         String orderId = "order_rzp_" + UUID.randomUUID().toString().substring(0, 8);
         String key = "GATEWAY_VERIFY_" + payId;
 
+        // 1. Initial collection creates exactly one transaction
         OrderPaymentTransaction tx = ledgerService.recordVerifiedGatewayCollection(
                 shopA.getId(), orderA.getId(), new BigDecimal("1000.00"), "RAZORPAY",
                 orderId, payId, key, Instant.now(), "Live customer verified collection"
@@ -251,20 +252,85 @@ public class RetailPaymentLedgerPostgresIntegrationTest {
         Order refreshed = orderRepository.findById(orderA.getId()).orElseThrow();
         assertEquals("SETTLED", refreshed.getFinancialStatus());
 
-        // Verify partial unique index prevents duplicate insert of same (gateway_provider, gateway_payment_id)
-        assertThrows(Exception.class, () -> {
+        // 2. Consistent replay with DIFFERENT idempotency key resolves to existing transaction
+        String diffKey = "GATEWAY_WEBHOOK_" + UUID.randomUUID().toString().substring(0, 8);
+        OrderPaymentTransaction replayedDiffKey = ledgerService.recordVerifiedGatewayCollection(
+                shopA.getId(), orderA.getId(), new BigDecimal("1000.00"), "RAZORPAY",
+                orderId, payId, diffKey, Instant.now(), "Duplicate with different key"
+        );
+        assertEquals(tx.getId(), replayedDiffKey.getId());
+        assertEquals(tx.getTransactionRef(), replayedDiffKey.getTransactionRef());
+        assertEquals(key, replayedDiffKey.getIdempotencyKey()); // Original key preserved
+
+        // 3. Replay with EXACT SAME idempotency key returns existing row idempotently
+        OrderPaymentTransaction replayedSameKey = ledgerService.recordVerifiedGatewayCollection(
+                shopA.getId(), orderA.getId(), new BigDecimal("1000.00"), "RAZORPAY",
+                orderId, payId, key, Instant.now(), "Replay same key"
+        );
+        assertEquals(tx.getId(), replayedSameKey.getId());
+
+        // 4. Verify total number of collection transactions for that gateway payment remains exactly 1
+        Integer count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM order_payment_transactions WHERE gateway_provider = 'RAZORPAY' AND gateway_payment_id = ? AND entry_type = 'COLLECTION'",
+                Integer.class, payId);
+        assertEquals(1, count, "Total collection transactions for gateway payment ID must remain exactly 1");
+
+        // 5. Verify original transaction was not mutated
+        OrderPaymentTransaction unmutated = transactionRepository.findById(tx.getId()).orElseThrow();
+        assertEquals(new BigDecimal("1000.00"), unmutated.getAmount());
+        assertEquals(key, unmutated.getIdempotencyKey());
+        assertEquals("COLLECTION", unmutated.getEntryType());
+
+        // 6. Conflicting replay: Same gateway payment ID, different order -> rejected safely
+        Order orderA2 = new Order();
+        orderA2.setShop(shopA);
+        orderA2.setOrderNumber("ORD-PG-A2-" + UUID.randomUUID().toString().substring(0, 8));
+        orderA2.setSubtotal(new BigDecimal("1000.00"));
+        orderA2.setTotalAmount(new BigDecimal("1000.00"));
+        orderA2.setOrderStatus("CONFIRMED");
+        orderA2.setPaymentStatus("PENDING");
+        orderA2 = orderRepository.saveAndFlush(orderA2);
+
+        final Long diffOrderId = orderA2.getId();
+        assertThrows(IllegalStateException.class, () -> {
             ledgerService.recordVerifiedGatewayCollection(
-                    shopA.getId(), orderA.getId(), new BigDecimal("1000.00"), "RAZORPAY",
-                    orderId, payId, "different-key-" + UUID.randomUUID(), Instant.now(), "Duplicate"
+                    shopA.getId(), diffOrderId, new BigDecimal("1000.00"), "RAZORPAY",
+                    orderId, payId, "diff-key-order-" + UUID.randomUUID(), Instant.now(), "Conflict order"
             );
         });
 
-        // Replay with exact same idempotency key returns existing row idempotently
-        OrderPaymentTransaction replayed = ledgerService.recordVerifiedGatewayCollection(
-                shopA.getId(), orderA.getId(), new BigDecimal("1000.00"), "RAZORPAY",
-                orderId, payId, key, Instant.now(), "Replay"
-        );
-        assertEquals(tx.getId(), replayed.getId());
+        // 7. Conflicting replay: Same gateway payment ID, different shop -> rejected safely
+        Order orderB = new Order();
+        orderB.setShop(shopB);
+        orderB.setOrderNumber("ORD-PG-B-" + UUID.randomUUID().toString().substring(0, 8));
+        orderB.setSubtotal(new BigDecimal("1000.00"));
+        orderB.setTotalAmount(new BigDecimal("1000.00"));
+        orderB.setOrderStatus("CONFIRMED");
+        orderB.setPaymentStatus("PENDING");
+        orderB = orderRepository.saveAndFlush(orderB);
+
+        final Long diffShopId = shopB.getId();
+        final Long diffShopOrderId = orderB.getId();
+        assertThrows(IllegalStateException.class, () -> {
+            ledgerService.recordVerifiedGatewayCollection(
+                    diffShopId, diffShopOrderId, new BigDecimal("1000.00"), "RAZORPAY",
+                    orderId, payId, "diff-key-shop-" + UUID.randomUUID(), Instant.now(), "Conflict shop"
+            );
+        });
+
+        // 8. Conflicting replay: Same gateway payment ID, different amount -> rejected safely
+        assertThrows(IllegalStateException.class, () -> {
+            ledgerService.recordVerifiedGatewayCollection(
+                    shopA.getId(), orderA.getId(), new BigDecimal("500.00"), "RAZORPAY",
+                    orderId, payId, "diff-key-amount-" + UUID.randomUUID(), Instant.now(), "Conflict amount"
+            );
+        });
+
+        // Ensure total collection transactions for that gateway payment ID is still exactly 1
+        count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM order_payment_transactions WHERE gateway_provider = 'RAZORPAY' AND gateway_payment_id = ? AND entry_type = 'COLLECTION'",
+                Integer.class, payId);
+        assertEquals(1, count);
     }
 
     @Test
@@ -286,5 +352,118 @@ public class RetailPaymentLedgerPostgresIntegrationTest {
         Order refreshed = orderRepository.findById(orderA.getId()).orElseThrow();
         assertEquals("RECONCILIATION_REQUIRED", refreshed.getFinancialStatus());
         assertEquals("CANCELLED", refreshed.getOrderStatus()); // slot remains cancelled
+    }
+
+    @Test
+    @DisplayName("9. Direct DB insert bypassing service triggers PostgreSQL uq_opt_provider_payment constraint")
+    void directPostgresUniqueConstraintEnforcement() {
+        String payId = "pay_uniq_" + UUID.randomUUID().toString().substring(0, 8);
+        String orderId = "order_rzp_uniq_" + UUID.randomUUID().toString().substring(0, 8);
+        String key = "GATEWAY_VERIFY_" + payId;
+
+        // 1. Initial collection via ledgerService
+        OrderPaymentTransaction tx = ledgerService.recordVerifiedGatewayCollection(
+                shopA.getId(), orderA.getId(), new BigDecimal("1000.00"), "RAZORPAY",
+                orderId, payId, key, Instant.now(), "Original valid collection"
+        );
+        assertNotNull(tx.getId());
+
+        // 2. Direct INSERT via jdbcTemplate bypassing service idempotency
+        Exception ex = assertThrows(Exception.class, () -> {
+            jdbcTemplate.update(
+                    "INSERT INTO order_payment_transactions " +
+                    "(transaction_ref, order_id, shop_id, amount, currency, entry_type, payment_method, collection_purpose, gateway_provider, gateway_payment_id, idempotency_key, provenance, effective_at) " +
+                    "VALUES (?, ?, ?, 1000.00, 'INR', 'COLLECTION', 'ONLINE_GATEWAY', 'FULL_OR_BALANCE', 'RAZORPAY', ?, ?, 'VERIFIED_GATEWAY', NOW())",
+                    "TXN-DUP-" + UUID.randomUUID().toString().substring(0, 8),
+                    orderA.getId(),
+                    shopA.getId(),
+                    payId,
+                    "bypass-key-" + UUID.randomUUID()
+            );
+        });
+
+        // Assert database rejects duplicate (PostgreSQL unique constraint violation)
+        String msg = ex.getMessage() != null ? ex.getMessage().toLowerCase() : "";
+        assertTrue(msg.contains("unique") || msg.contains("uq_opt_provider_payment") || msg.contains("duplicate"),
+                "Expected unique constraint error but got: " + ex.getMessage());
+
+        // Confirm original collection remains intact and exactly one collection exists
+        Integer count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM order_payment_transactions WHERE gateway_provider = 'RAZORPAY' AND gateway_payment_id = ? AND entry_type = 'COLLECTION'",
+                Integer.class, payId);
+        assertEquals(1, count, "Original collection must remain intact and only 1 record must exist");
+
+        OrderPaymentTransaction intact = transactionRepository.findById(tx.getId()).orElseThrow();
+        assertEquals(new BigDecimal("1000.00"), intact.getAmount());
+        assertEquals(key, intact.getIdempotencyKey());
+    }
+
+    @Test
+    @DisplayName("Phase 2.10.8N.1: Real PostgreSQL Ledger Financial Aggregation & Tenancy Isolation")
+    void testPostgresLedgerRevenueAggregationAndIsolation() {
+        // Update Order A on Shop A to ₹1500.00 capacity (₹1200 gateway + ₹300 cash)
+        orderA.setSubtotal(new BigDecimal("1500.00"));
+        orderA.setTotalAmount(new BigDecimal("1500.00"));
+        orderA = orderRepository.saveAndFlush(orderA);
+
+        // Create an Order on Shop B
+        Order orderB = new Order();
+        orderB.setShop(shopB);
+        orderB.setOrderNumber("ORD-PGB-" + UUID.randomUUID().toString().substring(0, 8));
+        orderB.setSubtotal(new BigDecimal("2500.00"));
+        orderB.setTotalAmount(new BigDecimal("2500.00"));
+        orderB.setOrderStatus("CONFIRMED");
+        orderB.setPaymentStatus("PENDING");
+        orderB = orderRepository.saveAndFlush(orderB);
+
+        // Shop A transactions:
+        // 1. Online collection: ₹1200.00
+        String payIdA = "pay_aggA_" + UUID.randomUUID().toString().substring(0, 8);
+        ledgerService.recordVerifiedGatewayCollection(
+                shopA.getId(), orderA.getId(), new BigDecimal("1200.00"), "RAZORPAY",
+                "order_aggA_" + UUID.randomUUID().toString().substring(0, 8), payIdA,
+                "IDEM-AGGA-" + UUID.randomUUID(), Instant.now(), "Collection A"
+        );
+
+        // 2. Manual Cash collection on Order A: ₹300.00
+        ledgerService.recordManualCollection(
+                shopA.getId(), orderA.getId(), new BigDecimal("300.00"), "CASH",
+                "FULL_OR_BALANCE", "RCPT-101", "IDEM-MANA-" + UUID.randomUUID(),
+                null, Instant.now(), "Manual COD Cash A"
+        );
+
+        // Shop B transaction:
+        // 1. Online collection: ₹2500.00 on Order B
+        String payIdB = "pay_aggB_" + UUID.randomUUID().toString().substring(0, 8);
+        ledgerService.recordVerifiedGatewayCollection(
+                shopB.getId(), orderB.getId(), new BigDecimal("2500.00"), "RAZORPAY",
+                "order_aggB_" + UUID.randomUUID().toString().substring(0, 8), payIdB,
+                "IDEM-AGGB-" + UUID.randomUUID(), Instant.now(), "Collection B"
+        );
+
+        // Verify Shop A aggregations
+        BigDecimal shopACollections = transactionRepository.sumAmountByShopIdAndEntryType(shopA.getId(), "COLLECTION");
+        assertEquals(new BigDecimal("1500.00"), shopACollections, "Shop A must have exactly 1200 + 300 = 1500.00 in collections");
+
+        // Verify Shop B aggregations
+        BigDecimal shopBCollections = transactionRepository.sumAmountByShopIdAndEntryType(shopB.getId(), "COLLECTION");
+        assertEquals(new BigDecimal("2500.00"), shopBCollections, "Shop B must have exactly 2500.00 in collections");
+
+        // Verify payment method breakdowns for Shop A
+        List<Object[]> cashA = transactionRepository.sumCollectedByShopIdAndPaymentMethod(shopA.getId(), "CASH");
+        assertFalse(cashA.isEmpty());
+        assertEquals(new BigDecimal("300.00"), cashA.get(0)[0]);
+        assertEquals(1L, ((Number) cashA.get(0)[1]).longValue());
+
+        List<Object[]> onlineA = transactionRepository.sumCollectedByShopIdAndPaymentMethodsIn(
+                shopA.getId(), List.of("ONLINE_GATEWAY", "MANUAL_UPI", "CARD_POS"));
+        assertFalse(onlineA.isEmpty());
+        assertEquals(new BigDecimal("1200.00"), onlineA.get(0)[0]);
+        assertEquals(1L, ((Number) onlineA.get(0)[1]).longValue());
+
+        // Platform-wide cross-shop aggregation
+        BigDecimal totalPlatformCollections = transactionRepository.sumTotalPlatformAmountByEntryType("COLLECTION");
+        assertTrue(totalPlatformCollections.compareTo(new BigDecimal("4000.00")) >= 0,
+                "Platform total collections must include both shops (at least 4000.00)");
     }
 }

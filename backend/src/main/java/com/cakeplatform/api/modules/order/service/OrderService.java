@@ -26,6 +26,8 @@ public class OrderService {
     private final EmailService emailService;
     private final SmsService smsService;
     private final CustomCakeRequestRepository customCakeRequestRepository;
+    private final com.cakeplatform.api.modules.payment.ledger.OrderPaymentLedgerService ledgerService;
+    private final com.cakeplatform.api.modules.user.UserRepository userRepository;
 
     private Shop getShopForOrderArchive(Long ownerId) {
         return shopAccessValidator.validateOrderArchiveAccess(ownerId);
@@ -155,47 +157,100 @@ public class OrderService {
     public Order updatePaymentStatus(Long userId, Long orderId, String newPaymentStatusRaw, String paymentNote) {
         String newStatus = newPaymentStatusRaw != null ? newPaymentStatusRaw.trim().toUpperCase() : "PAID";
         Shop shop = getShopForOrderFulfillment(userId);
-        Order order = orderRepository.findByIdAndShopId(orderId, shop.getId())
+        Order order = orderRepository.findByIdAndShopIdWithLock(orderId, shop.getId())
                 .orElseThrow(() -> new RuntimeException("Order not found or unauthorized"));
 
         String currentPaymentStatus = order.getPaymentStatus() != null ? order.getPaymentStatus().toUpperCase() : "PENDING";
         
-        if (currentPaymentStatus.equalsIgnoreCase(newStatus)) {
-            return order;
+        // 1. Terminal cancellation guard
+        if ("CANCELLED".equalsIgnoreCase(order.getOrderStatus())) {
+            throw new IllegalStateException("Cannot record payment collection on a cancelled order.");
         }
-        
+
+        // 2. Already REFUNDED check
         if ("REFUNDED".equals(currentPaymentStatus)) {
             throw new IllegalStateException("Order is already REFUNDED and cannot be changed.");
         }
-        
-        if ("PAID".equals(currentPaymentStatus) && "PENDING".equals(newStatus)) {
-            String method = order.getPaymentMethod() != null ? order.getPaymentMethod().toUpperCase() : "";
-            if (method.equals("RAZORPAY") || method.equals("ONLINE_PAYMENT")) {
-                throw new IllegalStateException("Online completed payments cannot be reverted to PENDING.");
-            }
+
+        // 3. Reject manual refund status mutation (refunds strictly reserved for financial refund workflow)
+        if ("REFUNDED".equalsIgnoreCase(newStatus)) {
+            throw new IllegalArgumentException("Manual refund status mutation is not permitted. Refunds must be processed through the financial refund workflow.");
         }
 
-        order.setPaymentStatus(newStatus);
-        if ("PAID".equalsIgnoreCase(newStatus)) {
-            order.setPaidAt(java.time.LocalDateTime.now());
-            if (order.getTransactionId() == null || order.getTransactionId().isBlank()) {
-                order.setTransactionId(paymentNote != null && !paymentNote.isBlank() ? paymentNote : "CASH_COLLECTED");
-            }
-        } else if ("PENDING".equalsIgnoreCase(newStatus)) {
-            order.setPaidAt(null);
-            if ("CASH_COLLECTED".equalsIgnoreCase(order.getTransactionId())) {
-                order.setTransactionId(null);
-            }
-        } else if ("REFUNDED".equalsIgnoreCase(newStatus)) {
-            if (order.getTransactionId() == null || order.getTransactionId().isBlank()) {
-                order.setTransactionId(paymentNote != null && !paymentNote.isBlank() ? paymentNote : "REFUND_ISSUED");
-            }
+        // 4. Reject reverting completed payments to PENDING
+        if ("PENDING".equalsIgnoreCase(newStatus)) {
+            throw new IllegalArgumentException("Completed or recorded payment collections cannot be reverted to PENDING.");
         }
+
+        // 5. Only PAID is supported for manual collection
+        if (!"PAID".equalsIgnoreCase(newStatus)) {
+            throw new IllegalArgumentException("Unsupported payment status update: " + newStatus);
+        }
+
+        // 6. Online gateway order guard - cannot be manually settled by owner
+        String method = order.getPaymentMethod() != null ? order.getPaymentMethod().toUpperCase() : "";
+        if ("ONLINE_PAYMENT".equals(method) || "RAZORPAY".equals(method)) {
+            throw new IllegalArgumentException("Online gateway orders cannot be manually marked as PAID. Payments must be verified through the online gateway.");
+        }
+
+        // 7. Idempotent return if already settled
+        if ("PAID".equalsIgnoreCase(currentPaymentStatus) && "SETTLED".equalsIgnoreCase(order.getFinancialStatus())) {
+            log.info("Order {} is already PAID and SETTLED. Returning existing state idempotently.", order.getId());
+            return order;
+        }
+
+        // 8. Record manual collection in immutable ledger
+        com.cakeplatform.api.modules.user.User recordedByUser = userRepository != null 
+                ? userRepository.findById(userId).orElse(null) 
+                : null;
+
+        java.math.BigDecimal amountToCollect = order.getTotalAmount() != null 
+                ? order.getTotalAmount().setScale(2, java.math.RoundingMode.HALF_UP) 
+                : java.math.BigDecimal.ZERO;
+        if (amountToCollect.compareTo(java.math.BigDecimal.ZERO) <= 0) {
+            throw new IllegalStateException("Order total amount must be greater than zero to record payment collection.");
+        }
+
+        // Check remaining outstanding balance from ledger
+        var summary = ledgerService.computeSummaryInternal(order);
+        if (summary.getOutstandingBalance().compareTo(java.math.BigDecimal.ZERO) > 0) {
+            amountToCollect = summary.getOutstandingBalance();
+        } else if ("SETTLED".equalsIgnoreCase(summary.getFinancialStatus())) {
+            // Already fully collected in ledger, synchronize order fields
+            order.setPaymentStatus("PAID");
+            if (order.getPaidAt() == null) {
+                order.setPaidAt(java.time.LocalDateTime.now());
+            }
+            order.setFinancialStatus("SETTLED");
+            return orderRepository.save(order);
+        }
+
+        String idempotencyKey = "MANUAL_COLLECTION_ORDER_" + order.getId();
+        String note = (paymentNote != null && !paymentNote.isBlank()) ? paymentNote.trim() : "COD payment collected by owner";
+        String manualMethod = ("COD".equalsIgnoreCase(method) || "CASH_ON_DELIVERY".equalsIgnoreCase(method) || method.isBlank()) ? "CASH" : method;
+
+        var tx = ledgerService.recordManualCollection(
+                shop.getId(),
+                order.getId(),
+                amountToCollect,
+                manualMethod,
+                "FULL_OR_BALANCE",
+                paymentNote != null && !paymentNote.isBlank() ? paymentNote.trim() : null,
+                idempotencyKey,
+                recordedByUser,
+                java.time.Instant.now(),
+                note
+        );
+
+        order.setPaymentStatus("PAID");
+        order.setPaidAt(java.time.LocalDateTime.now());
+        order.setTransactionId(tx.getTransactionRef());
+        order.setFinancialStatus("SETTLED");
 
         Order updated = orderRepository.save(order);
 
         activityLogger.logActivity(userId, shop.getId(), "ORDER_PAYMENT_STATUS_CHANGED", "ORDER", updated.getId(),
-                "Payment Status: " + newStatus + (paymentNote != null ? " (" + paymentNote + ")" : ""));
+                "Payment Status: PAID (" + tx.getTransactionRef() + ")" + (paymentNote != null ? " - " + paymentNote : ""));
 
         // Register email notifications to be sent after transaction commit
         final Order finalUpdated = updated;
@@ -204,19 +259,11 @@ public class OrderService {
             org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(new org.springframework.transaction.support.TransactionSynchronizationAdapter() {
                 @Override
                 public void afterCommit() {
-                    if ("REFUNDED".equalsIgnoreCase(finalUpdated.getPaymentStatus())) {
-                        notifyCustomerRefundProcessed(finalShop, finalUpdated);
-                    } else {
-                        notifyCustomerPaymentReceived(finalShop, finalUpdated);
-                    }
+                    notifyCustomerPaymentReceived(finalShop, finalUpdated);
                 }
             });
         } else {
-            if ("REFUNDED".equalsIgnoreCase(finalUpdated.getPaymentStatus())) {
-                notifyCustomerRefundProcessed(finalShop, finalUpdated);
-            } else {
-                notifyCustomerPaymentReceived(finalShop, finalUpdated);
-            }
+            notifyCustomerPaymentReceived(finalShop, finalUpdated);
         }
 
         return updated;

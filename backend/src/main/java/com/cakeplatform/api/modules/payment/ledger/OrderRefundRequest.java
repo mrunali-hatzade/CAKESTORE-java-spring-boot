@@ -51,18 +51,29 @@ public class OrderRefundRequest {
     private String refundMethod; // GATEWAY_REFUND, CASH, MANUAL_UPI
 
     @Column(nullable = false, length = 30)
-    private String status = "APPROVED"; // REQUESTED, APPROVED, PROCESSING, PARTIALLY_SETTLED, SETTLED, FAILED, CANCELLED
+    private String status = "APPROVED"; // REQUESTED, APPROVED, PROCESSING, PARTIALLY_SETTLED, SETTLED, FAILED, CANCELLED, REJECTED
 
     @Column(nullable = false, length = 255)
     private String reason;
 
+    @Column(name = "rejection_reason", length = 255)
+    private String rejectionReason;
+
     @Column(name = "failure_message", length = 255)
     private String failureMessage;
+
+    @Column(name = "gateway_refund_id", length = 100)
+    private String gatewayRefundId;
 
     @JsonIgnore
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "approved_by_user_id")
     private User approvedByUser;
+
+    @JsonIgnore
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "rejected_by_user_id")
+    private User rejectedByUser;
 
     @Column(name = "idempotency_key", nullable = false, unique = true, length = 120)
     private String idempotencyKey;

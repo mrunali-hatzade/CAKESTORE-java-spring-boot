@@ -74,7 +74,7 @@ public class OperationalAccessModelTest {
     @BeforeEach
     void setUp() {
         shopAccessValidator = new ShopAccessValidator(shopRepository, subscriptionRepository);
-        orderService = new OrderService(orderRepository, shopAccessValidator, activityLogger, emailService, smsService, null);
+        orderService = new OrderService(orderRepository, shopAccessValidator, activityLogger, emailService, smsService, null, null, null);
 
         storefrontService = new CustomerStorefrontService(
                 shopRepository,

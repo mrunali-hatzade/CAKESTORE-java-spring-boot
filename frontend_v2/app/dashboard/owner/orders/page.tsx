@@ -749,20 +749,15 @@ function OwnerOrdersContent() {
                               <AlertTriangle className="w-3 h-3 text-rose-600 shrink-0" />
                               <span>Refund Due</span>
                             </span>
-                            <button
-                              disabled={updatingPaymentId === ord.id}
-                              onClick={() => handlePaymentStatusChange(ord.id, 'REFUNDED')}
-                              className="block text-[10px] font-bold text-brand-plum hover:underline cursor-pointer disabled:opacity-50"
-                              title="Click to record refund to customer"
-                            >
-                              Mark Refunded ➔
-                            </button>
+                            <span className="block text-[10px] font-medium text-owner-muted">
+                              Manage via Order Details ➔
+                            </span>
                           </div>
                         ) : (ord.paymentStatus || '').toUpperCase() === 'REFUNDED' ? (
                           <div className="mt-1">
                             <span className="inline-flex items-center gap-1 text-[10px] font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded border border-purple-200">
                               <RotateCcw className="w-3 h-3 text-purple-600" />
-                              <span>Manual Refund Recorded</span>
+                              <span>Refund Processed</span>
                             </span>
                           </div>
                         ) : isCod ? (
@@ -775,7 +770,7 @@ function OwnerOrdersContent() {
                                 disabled={updatingPaymentId === ord.id}
                                 value={isPaid ? 'PAID' : 'PENDING'}
                                 onChange={(e) =>
-                                  handlePaymentStatusChange(ord.id, e.target.value as 'PAID' | 'PENDING' | 'REFUNDED')
+                                  handlePaymentStatusChange(ord.id, e.target.value as 'PAID' | 'PENDING')
                                 }
                                 className={`appearance-none pl-2 pr-5 py-0.5 text-[11px] font-bold rounded-lg border cursor-pointer focus:outline-none transition-colors disabled:opacity-50 ${
                                   isPaid
@@ -785,7 +780,6 @@ function OwnerOrdersContent() {
                               >
                                 <option value="PENDING">Pending</option>
                                 <option value="PAID">Paid</option>
-                                <option value="REFUNDED">Refunded</option>
                               </select>
                               <ChevronDown className="absolute right-1.5 top-1/2 -translate-y-1/2 w-3 h-3 text-owner-muted pointer-events-none" />
                             </div>

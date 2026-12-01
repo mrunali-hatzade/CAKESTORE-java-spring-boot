@@ -6,6 +6,7 @@ import com.cakeplatform.api.modules.interaction.Enquiry;
 import com.cakeplatform.api.modules.interaction.EnquiryRepository;
 import com.cakeplatform.api.modules.order.Order;
 import com.cakeplatform.api.modules.order.OrderRepository;
+import com.cakeplatform.api.modules.payment.ledger.OrderPaymentTransactionRepository;
 import com.cakeplatform.api.modules.product.Product;
 import com.cakeplatform.api.modules.product.ProductRepository;
 import com.cakeplatform.api.modules.shop.Shop;
@@ -16,16 +17,17 @@ import com.cakeplatform.api.modules.shop.dto.OwnerGlobalSearchResponse;
 import com.cakeplatform.api.modules.subscription.Subscription;
 import com.cakeplatform.api.modules.subscription.SubscriptionRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.List;
 import java.util.stream.Collectors;
 
 @Service
-@RequiredArgsConstructor
 public class OwnerDashboardService {
 
     private final ShopRepository shopRepository;
@@ -36,6 +38,43 @@ public class OwnerDashboardService {
     private final CustomCakeRequestRepository customCakeRequestRepository;
     private final com.cakeplatform.api.modules.security.ShopAccessValidator shopAccessValidator;
     private final OperatingHoursService operatingHoursService;
+    private final OrderPaymentTransactionRepository transactionRepository;
+
+    @Autowired
+    public OwnerDashboardService(
+            ShopRepository shopRepository,
+            ProductRepository productRepository,
+            OrderRepository orderRepository,
+            SubscriptionRepository subscriptionRepository,
+            EnquiryRepository enquiryRepository,
+            CustomCakeRequestRepository customCakeRequestRepository,
+            com.cakeplatform.api.modules.security.ShopAccessValidator shopAccessValidator,
+            OperatingHoursService operatingHoursService,
+            OrderPaymentTransactionRepository transactionRepository) {
+        this.shopRepository = shopRepository;
+        this.productRepository = productRepository;
+        this.orderRepository = orderRepository;
+        this.subscriptionRepository = subscriptionRepository;
+        this.enquiryRepository = enquiryRepository;
+        this.customCakeRequestRepository = customCakeRequestRepository;
+        this.shopAccessValidator = shopAccessValidator;
+        this.operatingHoursService = operatingHoursService;
+        this.transactionRepository = transactionRepository;
+    }
+
+    // Backwards-compatible constructor for existing tests
+    public OwnerDashboardService(
+            ShopRepository shopRepository,
+            ProductRepository productRepository,
+            OrderRepository orderRepository,
+            SubscriptionRepository subscriptionRepository,
+            EnquiryRepository enquiryRepository,
+            CustomCakeRequestRepository customCakeRequestRepository,
+            com.cakeplatform.api.modules.security.ShopAccessValidator shopAccessValidator,
+            OperatingHoursService operatingHoursService) {
+        this(shopRepository, productRepository, orderRepository, subscriptionRepository,
+             enquiryRepository, customCakeRequestRepository, shopAccessValidator, operatingHoursService, null);
+    }
 
         public OwnerDashboardStatsResponse getDashboardStats(Long ownerId) {
         Shop shop = shopAccessValidator.validateDashboardAccess(ownerId);
@@ -51,9 +90,17 @@ public class OwnerDashboardService {
         stats.setTotalOrders(orderRepository.countVisibleOrdersByShopId(shopId));
         stats.setPendingOrders(orderRepository.countPendingOrdersByShopId(shopId));
         
-        // Revenue
-        BigDecimal revenue = orderRepository.sumRevenueByShopId(shopId);
-        stats.setTotalRevenue(revenue != null ? revenue : BigDecimal.ZERO);
+        // Revenue (Authoritative Retail Payment Ledger - Phase 2.10.8N)
+        BigDecimal grossCollections = transactionRepository.sumAmountByShopIdAndEntryType(shopId, "COLLECTION");
+        BigDecimal correctionReversals = transactionRepository.sumAmountByShopIdAndEntryType(shopId, "CORRECTION_REVERSAL");
+        BigDecimal settledRefunds = transactionRepository.sumAmountByShopIdAndEntryType(shopId, "REFUND");
+        BigDecimal netCollections = (grossCollections != null ? grossCollections : BigDecimal.ZERO)
+                .subtract(correctionReversals != null ? correctionReversals : BigDecimal.ZERO)
+                .subtract(settledRefunds != null ? settledRefunds : BigDecimal.ZERO);
+        if (netCollections.compareTo(BigDecimal.ZERO) < 0) {
+            netCollections = BigDecimal.ZERO;
+        }
+        stats.setTotalRevenue(netCollections);
         
         // Status
         stats.setShopStatus(shop.getStatus().name());
@@ -85,7 +132,20 @@ public class OwnerDashboardService {
             pendingCodOrders = ((Number) row[1]).longValue();
         }
 
-        BigDecimal todayRevenue = orderRepository.sumRevenueForShopByDateRange(shopId, startOfDay, endOfDay);
+        Instant todayStartInstant = localStart.toInstant();
+        Instant todayEndInstant = localEnd.toInstant();
+        BigDecimal todayGrossCollections = transactionRepository.sumAmountByShopIdAndEntryTypeBetween(
+                shopId, "COLLECTION", todayStartInstant, todayEndInstant);
+        BigDecimal todayReversals = transactionRepository.sumAmountByShopIdAndEntryTypeBetween(
+                shopId, "CORRECTION_REVERSAL", todayStartInstant, todayEndInstant);
+        BigDecimal todayRefunds = transactionRepository.sumAmountByShopIdAndEntryTypeBetween(
+                shopId, "REFUND", todayStartInstant, todayEndInstant);
+        BigDecimal todayRevenue = (todayGrossCollections != null ? todayGrossCollections : BigDecimal.ZERO)
+                .subtract(todayReversals != null ? todayReversals : BigDecimal.ZERO)
+                .subtract(todayRefunds != null ? todayRefunds : BigDecimal.ZERO);
+        // Note: Lifetime totalRevenue is clamped at line 100 because lifetime cumulative collections cannot be negative.
+        // Today's revenue represents period net cash flow and legitimately allows negative values when refunds exceed collections.
+
         long todayDeliveries = orderRepository.countDeliveriesForShopByDateRange(shopId, today, today.plusDays(1));
         long unscheduledDeliveries = orderRepository.countUnscheduledDeliveriesForShopByDateRange(shopId, today, today.plusDays(1));
         

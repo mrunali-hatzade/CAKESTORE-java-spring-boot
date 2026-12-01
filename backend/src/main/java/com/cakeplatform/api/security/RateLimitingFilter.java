@@ -1,11 +1,12 @@
 package com.cakeplatform.api.security;
 
-import io.github.bucket4j.Bandwidth;
-import io.github.bucket4j.Bucket;
-import io.github.bucket4j.Refill;
+import com.cakeplatform.api.security.ratelimit.DistributedRateLimitService;
+import com.cakeplatform.api.security.ratelimit.RateLimitDecision;
+import com.cakeplatform.api.security.ratelimit.RateLimitPolicyType;
 import jakarta.servlet.*;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
@@ -13,41 +14,34 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
-import java.time.Duration;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Proxy-aware, Token-Bucket Rate Limiting Filter.
+ * Proxy-aware, Distributed Token-Bucket Rate Limiting Filter.
  * <p>
  * Registered with {@link Order} set to {@code HIGHEST_PRECEDENCE + 10} to ensure execution
  * immediately after Spring's {@code ForwardedHeaderFilter} (which runs at {@code HIGHEST_PRECEDENCE})
  * and before Spring Security filter chains (which run at order -100).
  * <p>
- * Client IP Resolution Strategy:
- * Relies on Spring's {@code ForwardedHeaderFilter} (enabled via {@code server.forward-headers-strategy: framework})
- * to securely parse, validate, and unwrap {@code X-Forwarded-For} / {@code Forwarded} headers from trusted upstream
- * reverse proxies (Azure Container Apps Envoy, Application Gateway, Cloudflare, NGINX).
- * The rate limiter consumes the resolved client address via {@link HttpServletRequest#getRemoteAddr()},
- * with port stripping and length normalization to prevent bucket proliferation.
+ * Delegates rate-limit enforcement to {@link DistributedRateLimitService} (Redis-backed in
+ * production/multi-replica environments, in-memory fallback in standalone unit tests).
  */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 10)
 public class RateLimitingFilter implements Filter {
 
-    // Tier 1: Auth endpoints (10 requests per minute per IP)
-    private final Map<String, Bucket> authBuckets = new ConcurrentHashMap<>();
+    private final DistributedRateLimitService rateLimitService;
 
-    // Tier 2: Abuse-sensitive public actions (20 requests per minute per IP)
-    private final Map<String, Bucket> sensitiveBuckets = new ConcurrentHashMap<>();
+    public RateLimitingFilter() {
+        this.rateLimitService = DistributedRateLimitService.inMemoryDefault();
+    }
 
-    // Tier 3: General storefront browsing (120 requests per minute per IP)
-    private final Map<String, Bucket> storefrontBuckets = new ConcurrentHashMap<>();
+    @Autowired
+    public RateLimitingFilter(DistributedRateLimitService rateLimitService) {
+        this.rateLimitService = rateLimitService;
+    }
 
-    private Bucket createBucket(int capacity, Duration refillDuration) {
-        Refill refill = Refill.greedy(capacity, refillDuration);
-        Bandwidth limit = Bandwidth.classic(capacity, refill);
-        return Bucket.builder().addLimit(limit).build();
+    public void resetBucketsForTesting() {
+        rateLimitService.resetForTesting();
     }
 
     /**
@@ -111,27 +105,24 @@ public class RateLimitingFilter implements Filter {
         // 2. Auth Endpoints: Strict 10 req/min (includes customer guest OTP request & verification)
         if (uri.startsWith("/api/auth/") || (uri.startsWith("/api/customer/storefront/tracking/") && !uri.contains("/orders"))) {
             String ip = getClientIp(httpRequest);
-            Bucket bucket = authBuckets.computeIfAbsent(ip, k -> createBucket(10, Duration.ofMinutes(1)));
-            if (!bucket.tryConsume(1)) {
-                sendRateLimitResponse((HttpServletResponse) response);
+            RateLimitDecision decision = rateLimitService.checkRateLimit(RateLimitPolicyType.AUTH, ip);
+            if (!handleDecision(decision, (HttpServletResponse) response)) {
                 return;
             }
         }
-        // 3. Sensitive Public Endpoints: 20 req/min (coupons, payment verification, order checkout, enquiries)
+        // 3. Sensitive Public Endpoints: 20 req/min (coupons, payment, refunds, order checkout, enquiries, tracking)
         else if (isSensitiveEndpoint(uri)) {
             String ip = getClientIp(httpRequest);
-            Bucket bucket = sensitiveBuckets.computeIfAbsent(ip, k -> createBucket(20, Duration.ofMinutes(1)));
-            if (!bucket.tryConsume(1)) {
-                sendRateLimitResponse((HttpServletResponse) response);
+            RateLimitDecision decision = rateLimitService.checkRateLimit(RateLimitPolicyType.SENSITIVE, ip);
+            if (!handleDecision(decision, (HttpServletResponse) response)) {
                 return;
             }
         }
         // 4. Storefront General Browsing: Generous 120 req/min
         else if (uri.startsWith("/api/storefront/") || uri.startsWith("/api/customer/storefront/")) {
             String ip = getClientIp(httpRequest);
-            Bucket bucket = storefrontBuckets.computeIfAbsent(ip, k -> createBucket(120, Duration.ofMinutes(1)));
-            if (!bucket.tryConsume(1)) {
-                sendRateLimitResponse((HttpServletResponse) response);
+            RateLimitDecision decision = rateLimitService.checkRateLimit(RateLimitPolicyType.STOREFRONT, ip);
+            if (!handleDecision(decision, (HttpServletResponse) response)) {
                 return;
             }
         }
@@ -139,9 +130,24 @@ public class RateLimitingFilter implements Filter {
         chain.doFilter(request, response);
     }
 
+    private boolean handleDecision(RateLimitDecision decision, HttpServletResponse response) throws IOException {
+        if (decision.allowed()) {
+            return true;
+        }
+        if (decision.unavailable()) {
+            sendUnavailableResponse(response, decision.retryAfterSeconds());
+            return false;
+        }
+        sendRateLimitResponse(response, decision.retryAfterSeconds());
+        return false;
+    }
+
     private boolean isSensitiveEndpoint(String uri) {
         return uri.contains("/verify-payment")
                 || uri.contains("/create-payment-order")
+                || uri.contains("/cancel-payment")
+                || uri.contains("/refund-status")
+                || uri.contains("/refund-request")
                 || uri.contains("/coupons/validate")
                 || uri.contains("/quote")
                 || uri.endsWith("/enquiry")
@@ -156,11 +162,19 @@ public class RateLimitingFilter implements Filter {
                 && uri.contains("ORD-");
     }
 
-    private void sendRateLimitResponse(HttpServletResponse response) throws IOException {
+    private void sendRateLimitResponse(HttpServletResponse response, long retryAfterSeconds) throws IOException {
         response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
-        response.setHeader("Retry-After", "60");
+        response.setHeader("Retry-After", String.valueOf(retryAfterSeconds));
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setCharacterEncoding("UTF-8");
-        response.getWriter().write("{\"error\":\"Too Many Requests\",\"message\":\"Rate limit exceeded. Please try again later.\",\"retryAfter\":60}");
+        response.getWriter().write("{\"error\":\"Too Many Requests\",\"message\":\"Rate limit exceeded. Please try again later.\",\"retryAfter\":" + retryAfterSeconds + "}");
+    }
+
+    private void sendUnavailableResponse(HttpServletResponse response, long retryAfterSeconds) throws IOException {
+        response.setStatus(HttpStatus.SERVICE_UNAVAILABLE.value());
+        response.setHeader("Retry-After", String.valueOf(retryAfterSeconds));
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        response.setCharacterEncoding("UTF-8");
+        response.getWriter().write("{\"error\":\"Service Unavailable\",\"message\":\"Security rate-limiting service temporarily unavailable. Please try again shortly.\",\"retryAfter\":" + retryAfterSeconds + "}");
     }
 }

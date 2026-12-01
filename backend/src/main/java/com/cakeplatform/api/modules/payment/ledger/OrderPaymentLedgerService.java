@@ -342,6 +342,86 @@ public class OrderPaymentLedgerService {
 
 
     /**
+     * Approve a customer or draft refund request, reserving capacity against the original collection.
+     */
+    @Transactional
+    public OrderRefundRequest approveRefundRequest(Long shopId, Long orderId, Long refundRequestId, User approvedByUser) {
+        Order order = lockOrder(orderId, shopId);
+        OrderRefundRequest req = refundRequestRepository.findByIdAndOrderIdAndShopIdWithLock(refundRequestId, orderId, shopId)
+                .orElseThrow(() -> new IllegalArgumentException("Refund request not found"));
+
+        if (!"REQUESTED".equals(req.getStatus())) {
+            throw new IllegalStateException("Only refund requests in REQUESTED status can be approved. Current status: " + req.getStatus());
+        }
+
+        OrderPaymentTransaction origCollection = lockOriginalCollection(req.getOriginalCollectionId(), orderId, shopId);
+        BigDecimal available = computeAvailableCollectionCapacity(origCollection);
+        if (req.getRequestedAmount().compareTo(available) > 0) {
+            throw new IllegalArgumentException(String.format(
+                    "Approved refund ₹%s exceeds available collection capacity ₹%s", req.getRequestedAmount(), available));
+        }
+
+        req.setStatus("APPROVED");
+        req.setApprovedByUser(approvedByUser);
+        req.setFailureMessage(null);
+        OrderRefundRequest saved = refundRequestRepository.saveAndFlush(req);
+        recomputeAndPersistFinancialStatus(order);
+        return saved;
+    }
+
+    /**
+     * Reject a customer refund request, recording rejection justification and releasing capacity.
+     */
+    @Transactional
+    public OrderRefundRequest rejectRefundRequest(Long shopId, Long orderId, Long refundRequestId, String rejectionReason, User rejectedByUser) {
+        if (rejectionReason == null || rejectionReason.isBlank()) {
+            throw new IllegalArgumentException("Rejection reason is required");
+        }
+        Order order = lockOrder(orderId, shopId);
+        OrderRefundRequest req = refundRequestRepository.findByIdAndOrderIdAndShopIdWithLock(refundRequestId, orderId, shopId)
+                .orElseThrow(() -> new IllegalArgumentException("Refund request not found"));
+
+        if (!"REQUESTED".equals(req.getStatus()) && !"APPROVED".equals(req.getStatus())) {
+            throw new IllegalStateException("Only requests in REQUESTED or APPROVED status can be rejected. Current status: " + req.getStatus());
+        }
+
+        BigDecimal settledOnReq = transactionRepository.sumSettledByRefundRequestId(req.getId());
+        if (settledOnReq.compareTo(BigDecimal.ZERO) > 0) {
+            throw new IllegalStateException("Cannot reject a refund request that already has settled partial executions");
+        }
+
+        req.setStatus("REJECTED");
+        req.setRejectionReason(rejectionReason.trim());
+        req.setRejectedByUser(rejectedByUser);
+        OrderRefundRequest saved = refundRequestRepository.saveAndFlush(req);
+        recomputeAndPersistFinancialStatus(order);
+        return saved;
+    }
+
+    /**
+     * Transition an approved refund request to PROCESSING with gateway refund ID attachment.
+     */
+    @Transactional
+    public OrderRefundRequest markRefundProcessing(Long shopId, Long orderId, Long refundRequestId, String gatewayRefundId) {
+        Order order = lockOrder(orderId, shopId);
+        OrderRefundRequest req = refundRequestRepository.findByIdAndOrderIdAndShopIdWithLock(refundRequestId, orderId, shopId)
+                .orElseThrow(() -> new IllegalArgumentException("Refund request not found"));
+
+        if (!"APPROVED".equals(req.getStatus()) && !"PROCESSING".equals(req.getStatus()) && !"FAILED".equals(req.getStatus())) {
+            throw new IllegalStateException("Refund request in status " + req.getStatus() + " cannot transition to PROCESSING");
+        }
+
+        req.setStatus("PROCESSING");
+        if (gatewayRefundId != null && !gatewayRefundId.isBlank()) {
+            req.setGatewayRefundId(gatewayRefundId.trim());
+        }
+        req.setFailureMessage(null);
+        OrderRefundRequest saved = refundRequestRepository.saveAndFlush(req);
+        recomputeAndPersistFinancialStatus(order);
+        return saved;
+    }
+
+    /**
      * Cancel an unexecuted or failed refund request, releasing its reserved collection capacity.
      */
     @Transactional
@@ -457,28 +537,36 @@ public class OrderPaymentLedgerService {
 
         BigDecimal payable = order.getTotalAmount() != null ? order.getTotalAmount().setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO;
         BigDecimal grossCollections = transactionRepository.sumAmountByOrderIdAndShopIdAndEntryType(orderId, shopId, "COLLECTION");
+        if (grossCollections == null) grossCollections = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
         BigDecimal correctionReversals = transactionRepository.sumAmountByOrderIdAndShopIdAndEntryType(orderId, shopId, "CORRECTION_REVERSAL");
+        if (correctionReversals == null) correctionReversals = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
         BigDecimal settledCollections = grossCollections.subtract(correctionReversals);
         BigDecimal settledRefunds = transactionRepository.sumAmountByOrderIdAndShopIdAndEntryType(orderId, shopId, "REFUND");
+        if (settledRefunds == null) settledRefunds = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
         BigDecimal netCollections = settledCollections.subtract(settledRefunds);
         BigDecimal outstandingBalance = payable.subtract(settledCollections).max(BigDecimal.ZERO);
 
         List<OrderPaymentIntent> openIntents = intentRepository.findByOrderIdAndShopIdAndStatusIn(orderId, shopId, OPEN_INTENT_STATUSES);
-        BigDecimal pendingCollections = openIntents.stream()
+        BigDecimal pendingCollections = openIntents != null ? openIntents.stream()
                 .map(OrderPaymentIntent::getAmount)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+                .filter(java.util.Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add) : BigDecimal.ZERO;
 
         List<OrderRefundRequest> obligationReqs = refundRequestRepository.findByOrderIdAndShopIdAndStatusIn(
                 orderId, shopId, OBLIGATION_REFUND_STATUSES);
-        BigDecimal approvedObligation = obligationReqs.stream()
+        BigDecimal approvedObligation = obligationReqs != null ? obligationReqs.stream()
                 .map(OrderRefundRequest::getRequestedAmount)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+                .filter(java.util.Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add) : BigDecimal.ZERO;
 
         BigDecimal pendingRefundExec = BigDecimal.ZERO;
-        for (OrderRefundRequest r : obligationReqs) {
-            if (ACTIVE_REFUND_STATUSES.contains(r.getStatus())) {
-                BigDecimal settledOnReq = transactionRepository.sumSettledByRefundRequestId(r.getId());
-                pendingRefundExec = pendingRefundExec.add(r.getRequestedAmount().subtract(settledOnReq).max(BigDecimal.ZERO));
+        if (obligationReqs != null) {
+            for (OrderRefundRequest r : obligationReqs) {
+                if (ACTIVE_REFUND_STATUSES.contains(r.getStatus())) {
+                    BigDecimal settledOnReq = transactionRepository.sumSettledByRefundRequestId(r.getId());
+                    if (settledOnReq == null) settledOnReq = BigDecimal.ZERO;
+                    pendingRefundExec = pendingRefundExec.add(r.getRequestedAmount().subtract(settledOnReq).max(BigDecimal.ZERO));
+                }
             }
         }
 
@@ -540,24 +628,29 @@ public class OrderPaymentLedgerService {
             String notes) {
 
         validateIdempotencyKey(idempotencyKey);
-        Optional<OrderPaymentTransaction> existingByKey = transactionRepository.findByIdempotencyKey(idempotencyKey);
-        if (existingByKey.isPresent()) {
-            return existingByKey.get();
-        }
+        BigDecimal amount = normalizePositiveMoney(rawAmount, "Gateway collection amount");
 
         String provider = (gatewayProvider != null && !gatewayProvider.isBlank())
                 ? gatewayProvider.trim().toUpperCase()
                 : "RAZORPAY";
 
+        Optional<OrderPaymentTransaction> existingByKey = transactionRepository.findByIdempotencyKey(idempotencyKey);
+        if (existingByKey.isPresent()) {
+            OrderPaymentTransaction existing = existingByKey.get();
+            validateConsistentGatewayReplay(existing, shopId, orderId, amount, provider, gatewayOrderId, gatewayPaymentId);
+            return existing;
+        }
+
         if (gatewayPaymentId != null && !gatewayPaymentId.isBlank()) {
             Optional<OrderPaymentTransaction> existingByPaymentId =
                     transactionRepository.findByGatewayProviderAndGatewayPaymentIdAndEntryType(provider, gatewayPaymentId.trim(), "COLLECTION");
             if (existingByPaymentId.isPresent()) {
-                return existingByPaymentId.get();
+                OrderPaymentTransaction existing = existingByPaymentId.get();
+                validateConsistentGatewayReplay(existing, shopId, orderId, amount, provider, gatewayOrderId, gatewayPaymentId);
+                return existing;
             }
         }
 
-        BigDecimal amount = normalizePositiveMoney(rawAmount, "Gateway collection amount");
         Order order = lockOrder(orderId, shopId);
         boolean wasCancelled = "CANCELLED".equalsIgnoreCase(order.getOrderStatus());
 
@@ -753,9 +846,67 @@ public class OrderPaymentLedgerService {
             throw new IllegalArgumentException("Payment method is required");
         }
         String normalized = paymentMethod.trim().toUpperCase();
+        if ("COD".equals(normalized) || "CASH_ON_DELIVERY".equals(normalized)) {
+            normalized = "CASH";
+        }
         if (!ALLOWED_MANUAL_METHODS.contains(normalized)) {
             throw new IllegalArgumentException("Unsupported manual payment method: " + paymentMethod);
         }
         return normalized;
+    }
+
+    private void validateConsistentGatewayReplay(
+            OrderPaymentTransaction existing,
+            Long shopId,
+            Long orderId,
+            BigDecimal amount,
+            String provider,
+            String gatewayOrderId,
+            String gatewayPaymentId) {
+
+        if (existing.getShop() != null && !existing.getShop().getId().equals(shopId)) {
+            throw new IllegalStateException(String.format(
+                    "Gateway collection conflict: existing transaction belongs to shop %d, attempted replay with shop %d",
+                    existing.getShop().getId(), shopId));
+        }
+        if (existing.getOrder() != null && !existing.getOrder().getId().equals(orderId)) {
+            throw new IllegalStateException(String.format(
+                    "Gateway collection conflict: existing transaction belongs to order %d, attempted replay with order %d",
+                    existing.getOrder().getId(), orderId));
+        }
+        if (existing.getAmount() != null && existing.getAmount().compareTo(amount) != 0) {
+            throw new IllegalStateException(String.format(
+                    "Gateway collection conflict: existing transaction amount ₹%s does not match replay amount ₹%s",
+                    existing.getAmount(), amount));
+        }
+        if (existing.getCurrency() != null && !"INR".equalsIgnoreCase(existing.getCurrency())) {
+            throw new IllegalStateException(String.format(
+                    "Gateway collection conflict: existing transaction currency %s is unsupported",
+                    existing.getCurrency()));
+        }
+        if (existing.getEntryType() != null && !"COLLECTION".equalsIgnoreCase(existing.getEntryType())) {
+            throw new IllegalStateException(String.format(
+                    "Gateway collection conflict: existing transaction entry type %s is not COLLECTION",
+                    existing.getEntryType()));
+        }
+        if (existing.getGatewayProvider() != null && !existing.getGatewayProvider().equalsIgnoreCase(provider)) {
+            throw new IllegalStateException(String.format(
+                    "Gateway collection conflict: existing provider %s does not match replay provider %s",
+                    existing.getGatewayProvider(), provider));
+        }
+        if (gatewayOrderId != null && !gatewayOrderId.isBlank()
+                && existing.getGatewayOrderId() != null && !existing.getGatewayOrderId().isBlank()
+                && !existing.getGatewayOrderId().trim().equals(gatewayOrderId.trim())) {
+            throw new IllegalStateException(String.format(
+                    "Gateway collection conflict: existing gatewayOrderId %s does not match replay %s",
+                    existing.getGatewayOrderId(), gatewayOrderId.trim()));
+        }
+        if (gatewayPaymentId != null && !gatewayPaymentId.isBlank()
+                && existing.getGatewayPaymentId() != null && !existing.getGatewayPaymentId().isBlank()
+                && !existing.getGatewayPaymentId().trim().equals(gatewayPaymentId.trim())) {
+            throw new IllegalStateException(String.format(
+                    "Gateway collection conflict: existing gatewayPaymentId %s does not match replay %s",
+                    existing.getGatewayPaymentId(), gatewayPaymentId.trim()));
+        }
     }
 }
