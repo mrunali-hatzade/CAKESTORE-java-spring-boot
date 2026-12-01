@@ -3,8 +3,11 @@ package com.cakeplatform.api.security.ratelimit;
 import io.github.bucket4j.distributed.ExpirationAfterWriteStrategy;
 import io.github.bucket4j.distributed.proxy.ProxyManager;
 import io.github.bucket4j.redis.lettuce.cas.LettuceBasedProxyManager;
+import io.lettuce.core.ClientOptions;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.RedisURI;
+import io.lettuce.core.SocketOptions;
+import io.lettuce.core.TimeoutOptions;
 import io.lettuce.core.api.StatefulRedisConnection;
 import io.lettuce.core.codec.ByteArrayCodec;
 import io.lettuce.core.codec.RedisCodec;
@@ -66,6 +69,14 @@ public class RedisRateLimitConfig {
 
             RedisURI redisUri = uriBuilder.build();
             this.redisClient = RedisClient.create(redisUri);
+            this.redisClient.setOptions(ClientOptions.builder()
+                    .autoReconnect(true)
+                    .disconnectedBehavior(ClientOptions.DisconnectedBehavior.REJECT_COMMANDS)
+                    .socketOptions(SocketOptions.builder()
+                            .connectTimeout(Duration.ofMillis(1000))
+                            .build())
+                    .timeoutOptions(TimeoutOptions.enabled(Duration.ofMillis(1000)))
+                    .build());
             this.connection = this.redisClient.connect(RedisCodec.of(StringCodec.UTF8, ByteArrayCodec.INSTANCE));
 
             // Verify connectivity on startup
