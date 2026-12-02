@@ -22,6 +22,7 @@
         <db.username>postgres</db.username>
         <db.password>password</db.password>
         <jjwt.version>0.13.0</jjwt.version>
+        <testcontainers.version>1.21.4</testcontainers.version>
         <start-class>com.cakeplatform.api.CakePlatformApplication</start-class>
     </properties>
 
