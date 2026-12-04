@@ -43,6 +43,18 @@ export function clearStoredToken(): void {
 let isHandlingSessionExpiry = false;
 
 export function handleSessionExpiration(endpoint: string): void {
+  const isCustomerOrStorefrontEndpoint =
+    endpoint.startsWith('/api/customer/') ||
+    endpoint.startsWith('/api/storefront/');
+
+  if (isCustomerOrStorefrontEndpoint) {
+    if (typeof window !== 'undefined') {
+      sessionStorage.removeItem('cakeStoreGuestToken');
+      sessionStorage.removeItem('cakeStoreGuestPhone');
+    }
+    return;
+  }
+
   if (isHandlingSessionExpiry) return;
   isHandlingSessionExpiry = true;
 

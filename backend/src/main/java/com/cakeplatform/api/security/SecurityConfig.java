@@ -36,6 +36,9 @@ public class SecurityConfig {
     private final CustomUserDetailsService userDetailsService;
     private final JwtAuthenticationEntryPoint jwtAuthenticationEntryPoint;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.core.env.Environment environment;
+
     @Value("${app.cors.allowed-origins:http://localhost:3000,http://localhost:3001,http://localhost:3002}")
     private String allowedOriginsConfig;
 
@@ -99,6 +102,9 @@ public class SecurityConfig {
                             .access((authentication, context) -> new org.springframework.security.authorization.AuthorizationDecision(apiDocsEnabled))
                         .requestMatchers("/swagger-ui/**", "/swagger-ui.html")
                             .access((authentication, context) -> new org.springframework.security.authorization.AuthorizationDecision(swaggerUiEnabled))
+                        .requestMatchers("/__e2e__/**")
+                            .access((authentication, context) -> new org.springframework.security.authorization.AuthorizationDecision(
+                                    environment != null && Arrays.asList(environment.getActiveProfiles()).contains("e2e")))
                         .anyRequest().authenticated()
                 )
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))

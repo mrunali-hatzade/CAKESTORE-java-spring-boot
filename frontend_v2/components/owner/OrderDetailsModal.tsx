@@ -26,7 +26,8 @@ interface OrderDetailsModalProps {
   isOpen: boolean;
   onClose: () => void;
   onUpdateStatus: (orderId: number, status: string) => Promise<void>;
-  onUpdatePaymentStatus: (orderId: number, status: 'PAID' | 'PENDING' | 'REFUNDED') => Promise<void>;
+  onUpdatePaymentStatus: (orderId: number, status: 'PAID' | 'PENDING') => Promise<void>;
+  onInitiateRefund?: (order: Order) => void;
   onPrintKOT: (order: Order) => void;
   onDownloadInvoice: (order: Order) => Promise<void>;
   updatingId: number | null;
@@ -112,6 +113,7 @@ export function OrderDetailsModal({
   onClose,
   onUpdateStatus,
   onUpdatePaymentStatus,
+  onInitiateRefund,
   onPrintKOT,
   onDownloadInvoice,
   updatingId,
@@ -336,16 +338,35 @@ export function OrderDetailsModal({
                 {/* Refund Action Notification for Cancelled + Paid Orders */}
                 {(order.orderStatus || order.status || '').toUpperCase() === 'CANCELLED' &&
                   (order.paymentStatus || '').toUpperCase() === 'PAID' && (
-                    <div className="mt-3 p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-2">
+                    <div className="mt-3 p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-2.5">
                       <div className="flex items-start gap-2">
                         <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                         <div>
                           <p className="text-xs font-bold text-amber-800">Refund Review Required</p>
                           <p className="text-[11px] text-amber-700">
                             This order was cancelled after payment of ₹{Number(order.totalAmount).toLocaleString('en-IN')} was collected.
-                            Process refunds securely via the dedicated Refund Management API or Owner Refund Panel.
                           </p>
                         </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {onInitiateRefund && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="primary"
+                            onClick={() => onInitiateRefund(order)}
+                            className="text-xs"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
+                            Initiate Refund
+                          </Button>
+                        )}
+                        <a
+                          href={`/dashboard/owner/refunds?search=${encodeURIComponent(order.orderNumber)}`}
+                          className="inline-flex items-center px-3 py-1.5 rounded-xl border border-amber-300 bg-white text-xs font-semibold text-amber-900 hover:bg-amber-100/60 transition-colors"
+                        >
+                          Open Refund Management
+                        </a>
                       </div>
                     </div>
                   )}

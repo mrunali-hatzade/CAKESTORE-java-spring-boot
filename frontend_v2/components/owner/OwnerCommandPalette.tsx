@@ -25,6 +25,7 @@ import {
   Loader2,
   Phone,
   Mail,
+  RotateCcw,
 } from 'lucide-react';
 import { ownerApi } from '@/lib/api/owner';
 import {
@@ -68,6 +69,14 @@ const STATIC_NAV_SHORTCUTS: NavShortcut[] = [
     description: 'Track incoming celebration orders & kitchen status',
     href: '/dashboard/owner/orders',
     icon: ShoppingBag,
+  },
+  {
+    id: 'nav-refunds',
+    type: 'navigation',
+    label: 'Refunds',
+    description: 'Review refund requests & record offline disbursements',
+    href: '/dashboard/owner/refunds',
+    icon: RotateCcw,
   },
   {
     id: 'nav-products',

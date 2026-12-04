@@ -1,6 +1,8 @@
 package com.cakeplatform.api.modules.notification;
 
+import com.cakeplatform.api.config.e2e.E2eOtpCaptureService;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -24,6 +26,9 @@ public class SmsService {
 
     @Value("${app.sms.log-payloads:false}")
     private boolean logPayloads = false;
+
+    @Autowired(required = false)
+    private E2eOtpCaptureService e2eOtpCaptureService;
 
     private boolean isConfigured = false;
 
@@ -62,6 +67,9 @@ public class SmsService {
         int bodyLength = (messageBody != null) ? messageBody.length() : 0;
 
         if (!isConfigured) {
+            if (e2eOtpCaptureService != null) {
+                e2eOtpCaptureService.captureFromSms(toPhoneNumber, messageBody);
+            }
             if (logPayloads) {
                 // In local dev with log-payloads enabled: log sanitized message metadata only.
                 // NEVER log raw OTP codes or complete message bodies.

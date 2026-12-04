@@ -33,6 +33,7 @@ public class CustomerRefundStatusDTO {
         private BigDecimal requestedAmount;
         private String status;
         private String reason;
+        private String rejectionReason;
         private String refundMethod;
         private Instant createdAt;
         private Instant updatedAt;

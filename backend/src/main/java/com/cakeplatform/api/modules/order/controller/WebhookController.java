@@ -204,7 +204,7 @@ public class WebhookController {
                             final String targetCurrency = refundCurrency != null ? refundCurrency.trim().toUpperCase() : "INR";
 
                             java.util.List<com.cakeplatform.api.modules.payment.ledger.OrderRefundRequest> candidateReqs =
-                                    refundRequestRepository.findAll().stream()
+                                    refundRequestRepository.findByStatusIn(java.util.List.of("PROCESSING", "APPROVED")).stream()
                                             .filter(r -> {
                                                 if (r.getOriginalCollectionId() == null || transactionRepository == null) return false;
                                                 return transactionRepository.findById(r.getOriginalCollectionId())

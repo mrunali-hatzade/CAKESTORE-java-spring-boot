@@ -888,6 +888,7 @@ public class CustomerStorefrontService {
         for (Product p : products) {
             if (p.getVariants() != null) p.getVariants().size();
             if (p.getAddons() != null) p.getAddons().size();
+            if (p.getImages() != null) p.getImages().size();
         }
         
         return products;
@@ -902,6 +903,7 @@ public class CustomerStorefrontService {
         for (Product p : products) {
             if (p.getVariants() != null) p.getVariants().size();
             if (p.getAddons() != null) p.getAddons().size();
+            if (p.getImages() != null) p.getImages().size();
         }
         
         return products;

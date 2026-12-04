@@ -10,6 +10,18 @@ export type OrderStatus =
   | 'COMPLETED'
   | 'CANCELLED';
 
+export type FinancialStatus =
+  | 'UNCOLLECTED'
+  | 'PARTIALLY_COLLECTED'
+  | 'SETTLED'
+  | 'REFUND_PENDING'
+  | 'PARTIALLY_REFUNDED'
+  | 'REFUNDED'
+  | 'FINANCIALLY_VOID'
+  | 'FINANCIALLY_CLOSED'
+  | 'RECONCILIATION_REQUIRED'
+  | string;
+
 export interface PaginatedResponse<T> {
   content: T[];
   pageable: any;
@@ -61,6 +73,7 @@ export interface Order {
   status: OrderStatus;
   orderStatus?: string;
   paymentStatus: 'PENDING' | 'PAID' | 'FAILED' | 'REFUNDED' | string;
+  financialStatus?: FinancialStatus;
   paymentMethod?: string;
   transactionId?: string;
   paidAt?: string;

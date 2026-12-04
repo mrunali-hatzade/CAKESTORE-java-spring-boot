@@ -8,6 +8,7 @@ import { ordersApi } from '@/lib/api/orders';
 import { storefrontApi } from '@/lib/api/storefront';
 import { reviewsApi, OrderItemEligibility } from '@/lib/api/reviews';
 import { ProductReviewSubmissionModal } from '@/components/customer/storefront/ProductReviewSubmissionModal';
+import { CustomerRefundSection } from '@/components/customer/orders/CustomerRefundSection';
 import { Order, OrderItem } from '@/types/order';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
@@ -647,6 +648,13 @@ export default function OrderTrackingPage() {
               <span>Chat with Baker on WhatsApp</span>
             </a>
           </div>
+
+          <CustomerRefundSection
+            orderNumber={order.orderNumber}
+            isCustomerAuthenticated={customerAuth.isAuthenticated}
+            onRefundUpdated={() => fetchOrder()}
+            onAuthExpired={() => customerAuth.logout()}
+          />
         </Card>
       </main>
 

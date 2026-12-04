@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
 
 export interface CartItem {
   cartLineId?: string;
@@ -99,33 +99,42 @@ export const CartProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
   }, [items, isHydrated]);
 
+  const itemsRef = useRef<CartItem[]>(items);
+
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
+
   const currentShopId = items.length > 0 ? items[0].shopId : null;
   const currentShopName = items.length > 0 ? items[0].shopName : null;
 
   const addItem = (newItem: CartItem): { success: boolean; conflict?: boolean } => {
     // If cart contains items from a different shop, flag conflict
-    if (items.length > 0 && items[0].shopId !== newItem.shopId) {
+    const currentItems = itemsRef.current;
+    if (currentItems.length > 0 && currentItems[0].shopId !== newItem.shopId) {
       return { success: false, conflict: true };
     }
 
     const newLineId = generateCartLineId(newItem);
     const itemWithId = { ...newItem, cartLineId: newLineId };
 
-    setItems((prev) => {
-      const existingIndex = prev.findIndex((i) => i.cartLineId === newLineId);
-      if (existingIndex > -1) {
-        const updated = [...prev];
-        updated[existingIndex].quantity += newItem.quantity;
-        return updated;
-      }
-      return [...prev, itemWithId];
-    });
+    const existingIndex = currentItems.findIndex((i) => i.cartLineId === newLineId);
+    const nextItems =
+      existingIndex > -1
+        ? currentItems.map((item, idx) =>
+            idx === existingIndex ? { ...item, quantity: item.quantity + newItem.quantity } : item
+          )
+        : [...currentItems, itemWithId];
+    itemsRef.current = nextItems;
+    setItems(nextItems);
 
     return { success: true };
   };
 
   const removeItem = (cartLineId: string) => {
-    setItems((prev) => prev.filter((i) => i.cartLineId !== cartLineId));
+    const nextItems = itemsRef.current.filter((i) => i.cartLineId !== cartLineId);
+    itemsRef.current = nextItems;
+    setItems(nextItems);
   };
 
   const updateQuantity = (cartLineId: string, quantity: number) => {
@@ -133,12 +142,15 @@ export const CartProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       removeItem(cartLineId);
       return;
     }
-    setItems((prev) =>
-      prev.map((i) => (i.cartLineId === cartLineId ? { ...i, quantity } : i))
+    const nextItems = itemsRef.current.map((i) =>
+      i.cartLineId === cartLineId ? { ...i, quantity } : i
     );
+    itemsRef.current = nextItems;
+    setItems(nextItems);
   };
 
   const clearCart = () => {
+    itemsRef.current = [];
     setItems([]);
     setAppliedCoupon(null);
   };

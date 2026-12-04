@@ -94,7 +94,7 @@ class WebhookMatchingAmbiguityTest {
         when(razorpayService.verifyWebhookSignature(anyString(), anyString())).thenReturn(true);
         when(webhookEventRepository.existsByEventId("evt_1")).thenReturn(false);
         when(refundRequestRepository.findByGatewayRefundId("rfnd_123")).thenReturn(Optional.empty());
-        when(refundRequestRepository.findAll()).thenReturn(List.of(reqA));
+        when(refundRequestRepository.findByStatusIn(List.of("PROCESSING", "APPROVED"))).thenReturn(List.of(reqA));
         when(transactionRepository.findById(200L)).thenReturn(Optional.of(origCollection));
 
         String payload = createWebhookPayloadJson("refund.processed", "rfnd_123", "pay_test_2000", 50000L);
@@ -133,7 +133,7 @@ class WebhookMatchingAmbiguityTest {
         when(razorpayService.verifyWebhookSignature(anyString(), anyString())).thenReturn(true);
         when(webhookEventRepository.existsByEventId("evt_2")).thenReturn(false);
         when(refundRequestRepository.findByGatewayRefundId("rfnd_700")).thenReturn(Optional.empty());
-        when(refundRequestRepository.findAll()).thenReturn(List.of(reqA, reqB));
+        when(refundRequestRepository.findByStatusIn(List.of("PROCESSING", "APPROVED"))).thenReturn(List.of(reqA, reqB));
         when(transactionRepository.findById(200L)).thenReturn(Optional.of(origCollection));
 
         // Webhook arrives for 700.00 INR (70000 paise)
@@ -176,7 +176,7 @@ class WebhookMatchingAmbiguityTest {
         when(razorpayService.verifyWebhookSignature(anyString(), anyString())).thenReturn(true);
         when(webhookEventRepository.existsByEventId("evt_3")).thenReturn(false);
         when(refundRequestRepository.findByGatewayRefundId("rfnd_dup")).thenReturn(Optional.empty());
-        when(refundRequestRepository.findAll()).thenReturn(List.of(reqA, reqB));
+        when(refundRequestRepository.findByStatusIn(List.of("PROCESSING", "APPROVED"))).thenReturn(List.of(reqA, reqB));
         when(transactionRepository.findById(200L)).thenReturn(Optional.of(origCollection));
 
         String payload = createWebhookPayloadJson("refund.processed", "rfnd_dup", "pay_test_2000", 50000L);
@@ -189,5 +189,22 @@ class WebhookMatchingAmbiguityTest {
         // ZERO executions must take place
         verify(ledgerService, never()).executeRefund(anyLong(), anyLong(), anyLong(), any(), any(), any(), any(), any());
         verify(activityLogger).logActivity(isNull(), isNull(), eq("AMBIGUOUS_REFUND_WEBHOOK_DISCREPANCY"), eq("WEBHOOK"), isNull(), anyString());
+    }
+
+    @Test
+    @DisplayName("Zero qualifying candidates acknowledge webhook without settling any refund")
+    void testZeroCandidatesDoNotSettle() {
+        when(razorpayService.getWebhookSecret()).thenReturn("real_secret_123");
+        when(razorpayService.verifyWebhookSignature(anyString(), anyString())).thenReturn(true);
+        when(webhookEventRepository.existsByEventId("evt_zero")).thenReturn(false);
+        when(refundRequestRepository.findByGatewayRefundId("rfnd_none")).thenReturn(Optional.empty());
+        when(refundRequestRepository.findByStatusIn(List.of("PROCESSING", "APPROVED"))).thenReturn(List.of());
+
+        String payload = createWebhookPayloadJson("refund.processed", "rfnd_none", "pay_test_2000", 50000L);
+
+        ResponseEntity<String> response = controller.handleRazorpayWebhook("sig", "evt_zero", payload);
+
+        assertThat(response.getStatusCode().is2xxSuccessful()).isTrue();
+        verify(ledgerService, never()).executeRefund(anyLong(), anyLong(), anyLong(), any(), any(), any(), any(), any());
     }
 }

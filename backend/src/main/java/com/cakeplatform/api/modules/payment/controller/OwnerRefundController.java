@@ -195,14 +195,15 @@ public class OwnerRefundController {
      * Reconcile an uncertain or stuck PROCESSING refund with Razorpay.
      */
     @PostMapping("/{refundId}/reconcile")
+    @org.springframework.transaction.annotation.Transactional
     public ResponseEntity<OwnerRefundResponse> reconcileRefund(
             @AuthenticationPrincipal CustomUserDetails userDetails,
-            @PathVariable Long orderId,
             @PathVariable Long refundId) {
         Shop shop = shopAccessValidator.getShopByOwnerId(userDetails.getId());
 
-        OrderRefundRequest req = refundRequestRepository.findByIdAndOrderIdAndShopIdWithLock(refundId, orderId, shop.getId())
-                .orElseThrow(() -> new IllegalArgumentException("Refund request not found or unauthorized for order #" + orderId));
+        OrderRefundRequest req = refundRequestRepository.findByIdAndShopIdWithLock(refundId, shop.getId())
+                .orElseThrow(() -> new IllegalArgumentException("Refund request not found or unauthorized"));
+        Long orderId = req.getOrder().getId();
 
         if (!"PROCESSING".equals(req.getStatus())) {
             return ResponseEntity.ok(toResponse(req));

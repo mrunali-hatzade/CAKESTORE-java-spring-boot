@@ -25,6 +25,8 @@ public interface OrderRefundRequestRepository extends JpaRepository<OrderRefundR
 
     List<OrderRefundRequest> findByShopIdOrderByCreatedAtDescIdDesc(Long shopId);
 
+    List<OrderRefundRequest> findByStatusIn(List<String> statuses);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT r FROM OrderRefundRequest r WHERE r.id = :id AND r.shop.id = :shopId")
     Optional<OrderRefundRequest> findByIdAndShopIdWithLock(@Param("id") Long id, @Param("shopId") Long shopId);

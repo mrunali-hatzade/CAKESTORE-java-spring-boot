@@ -1,0 +1,76 @@
+# CakeStore Isolated E2E Spring Profile
+# Activate ONLY via: --spring.profiles.active=e2e
+
+server:
+  port: 8082
+
+spring:
+  datasource:
+    url: ${E2E_DB_URL:jdbc:postgresql://localhost:5434/cake_platform_e2e}
+    username: ${E2E_DB_USERNAME:postgres}
+    password: ${E2E_DB_PASSWORD:password}
+    driver-class-name: org.postgresql.Driver
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+    locations: classpath:db/migration
+
+jwt:
+  secret: ${E2E_JWT_SECRET:e2e-only-test-jwt-secret-key-must-be-at-least-256-bits-long-123456}
+  expiration: ${JWT_EXPIRATION_MS:86400000}
+
+app:
+  admin:
+    bootstrap:
+      enabled: ${APP_ADMIN_BOOTSTRAP_ENABLED:false}
+  sms:
+    log-payloads: false
+  demo-data:
+    enabled: false
+  storage:
+    provider: local
+  geocoding:
+    enabled: false
+  cors:
+    allowed-origins: http://localhost:3100
+  rate-limit:
+    enabled: false
+    mode: in-memory
+    require-redis: false
+
+file:
+  upload-dir: ${E2E_FILE_UPLOAD_DIR:./target/e2e-uploads}
+
+razorpay:
+  key-id: ""
+  key-secret: ""
+  webhook-secret: ""
+
+mail:
+  resend:
+    api-key: ""
+
+twilio:
+  account-sid: ""
+  auth-token: ""
+  phone-number: ""
+
+management:
+  health:
+    redis:
+      enabled: false
+
+e2e:
+  otp-capture:
+    token: ${E2E_OTP_CAPTURE_TOKEN:e2e-local-otp-capture-token}
+  accounts:
+    admin-email: ${E2E_ADMIN_EMAIL:e2e-admin@e2e.cakestore.test}
+    admin-password: ${E2E_ADMIN_PASSWORD:E2eAdminPass!2026}
+    owner-email: ${E2E_OWNER_EMAIL:e2e-owner@e2e.cakestore.test}
+    owner-password: ${E2E_OWNER_PASSWORD:E2eOwnerPass!2026}
+    owner-mobile: ${E2E_OWNER_MOBILE:9990000001}

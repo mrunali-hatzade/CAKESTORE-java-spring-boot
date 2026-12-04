@@ -42,6 +42,7 @@ import { StatusBadge } from '@/components/common/StatusBadge';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { OrderDetailsModal } from '@/components/owner/OrderDetailsModal';
+import { InitiateRefundModal } from '@/components/owner/InitiateRefundModal';
 
 const ALL_STATUS_TABS = [
   { key: 'ALL', label: 'All Orders' },
@@ -166,10 +167,11 @@ function OwnerOrdersContent() {
   const [downloadingId, setDownloadingId] = useState<number | null>(null);
 
   const [confirmAction, setConfirmAction] = useState<{
-    type: 'CANCEL' | 'REFUND';
+    type: 'CANCEL';
     orderId: number;
     orderNumber?: string;
   } | null>(null);
+  const [refundOrderTarget, setRefundOrderTarget] = useState<Order | null>(null);
 
   // Pagination and Global Fetch State
   const [currentPage, setCurrentPage] = useState(0);
@@ -241,53 +243,10 @@ function OwnerOrdersContent() {
     return unregister;
   }, [registerRefreshHandler, fetchOrders]);
 
-  const executeRefund = async () => {
-    if (!confirmAction) return;
-    setUpdatingPaymentId(confirmAction.orderId);
-    try {
-      const updated = await ordersApi.updatePaymentStatus(confirmAction.orderId, 'REFUNDED', 'REFUND_ISSUED');
-      setOrders((prev) =>
-        prev.map((o) =>
-          o.id === confirmAction.orderId
-            ? {
-                ...o,
-                ...updated,
-                paymentStatus: 'REFUNDED',
-              }
-            : o
-        )
-      );
-      if (selectedOrder && selectedOrder.id === confirmAction.orderId) {
-        setSelectedOrder((prev) =>
-          prev
-            ? {
-                ...prev,
-                ...updated,
-                paymentStatus: 'REFUNDED',
-              }
-            : null
-        );
-      }
-      toast.success(`Manual refund recorded for order #${updated.orderNumber || confirmAction.orderId}`);
-      refreshDashboard().catch(() => {});
-    } catch (err: any) {
-      toast.error(err?.message || 'Failed to update payment status');
-    } finally {
-      setUpdatingPaymentId(null);
-      setConfirmAction(null);
-    }
-  };
-
   const handlePaymentStatusChange = async (
     orderId: number,
-    targetStatus: 'PAID' | 'PENDING' | 'REFUNDED'
+    targetStatus: 'PAID' | 'PENDING'
   ) => {
-    if (targetStatus === 'REFUNDED') {
-      const order = orders.find((o) => o.id === orderId);
-      setConfirmAction({ type: 'REFUND', orderId, orderNumber: order?.orderNumber });
-      return;
-    }
-
     setUpdatingPaymentId(orderId);
     try {
       const note = targetStatus === 'PAID' ? 'CASH_COLLECTED' : 'PENDING';
@@ -898,6 +857,7 @@ function OwnerOrdersContent() {
         onClose={() => setSelectedOrder(null)}
         onUpdateStatus={handleStatusChange}
         onUpdatePaymentStatus={handlePaymentStatusChange}
+        onInitiateRefund={(ord) => setRefundOrderTarget(ord)}
         onPrintKOT={handlePrintKOT}
         onDownloadInvoice={handleDownloadInvoice}
         updatingId={updatingId}
@@ -908,18 +868,25 @@ function OwnerOrdersContent() {
         STATUS_LABELS={STATUS_LABELS}
       />
 
+      <InitiateRefundModal
+        isOpen={Boolean(refundOrderTarget)}
+        onClose={() => setRefundOrderTarget(null)}
+        initialOrder={refundOrderTarget}
+        onCreated={() => {
+          fetchOrders(true);
+          refreshDashboard().catch(() => {});
+          setSelectedOrder(null);
+        }}
+      />
+
       {/* Shared Confirmation Dialog for Orders */}
       <ConfirmDialog
         isOpen={confirmAction !== null}
         onClose={() => setConfirmAction(null)}
-        onConfirm={confirmAction?.type === 'CANCEL' ? executeStatusChange : executeRefund}
-        title={confirmAction?.type === 'CANCEL' ? 'Cancel Order' : 'Record Manual Refund'}
-        description={
-          confirmAction?.type === 'CANCEL'
-            ? `Are you sure you want to cancel order #${confirmAction?.orderNumber}? This action cannot be undone.`
-            : `Are you sure you want to record a manual refund for order #${confirmAction?.orderNumber}? This logs an offline/cash refund for internal bookkeeping and does not initiate an electronic gateway transfer.`
-        }
-        confirmLabel={confirmAction?.type === 'CANCEL' ? 'Confirm Cancellation' : 'Record Manual Refund'}
+        onConfirm={executeStatusChange}
+        title="Cancel Order"
+        description={`Are you sure you want to cancel order #${confirmAction?.orderNumber}? This action cannot be undone.`}
+        confirmLabel="Confirm Cancellation"
         isDestructive={true}
       />
     </div>

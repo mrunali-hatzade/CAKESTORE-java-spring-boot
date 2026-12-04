@@ -199,7 +199,12 @@ public class OrderPaymentLedgerService {
         validateIdempotencyKey(idempotencyKey);
         Optional<OrderRefundRequest> existing = refundRequestRepository.findByIdempotencyKey(idempotencyKey);
         if (existing.isPresent()) {
-            return existing.get();
+            OrderRefundRequest existingReq = existing.get();
+            if ((existingReq.getShop() != null && !existingReq.getShop().getId().equals(shopId))
+                    || (existingReq.getOrder() != null && !existingReq.getOrder().getId().equals(orderId))) {
+                throw new IllegalStateException("Idempotency key conflict: refund request belongs to a different order or shop");
+            }
+            return existingReq;
         }
         if (reason == null || reason.isBlank()) {
             throw new IllegalArgumentException("Refund reason is required");
@@ -215,12 +220,18 @@ public class OrderPaymentLedgerService {
             throw new IllegalArgumentException("Refund request must reference a COLLECTION transaction");
         }
 
-        if (autoApprove) {
-            BigDecimal available = computeAvailableCollectionCapacity(origCollection);
-            if (amount.compareTo(available) > 0) {
-                throw new IllegalArgumentException(String.format(
-                        "Requested refund ₹%s exceeds available collection capacity ₹%s", amount, available));
+        if (!autoApprove) {
+            List<OrderRefundRequest> activeOrderRefunds = refundRequestRepository.findByOrderIdAndShopIdAndStatusIn(
+                    orderId, shopId, List.of("REQUESTED", "APPROVED", "PROCESSING", "PARTIALLY_SETTLED"));
+            if (activeOrderRefunds != null && !activeOrderRefunds.isEmpty()) {
+                throw new IllegalStateException("An active refund request already exists for this order");
             }
+        }
+
+        BigDecimal available = computeAvailableCollectionCapacity(origCollection);
+        if (amount.compareTo(available) > 0) {
+            throw new IllegalArgumentException(String.format(
+                    "Requested refund ₹%s exceeds available collection capacity ₹%s", amount, available));
         }
 
         OrderRefundRequest req = new OrderRefundRequest();
@@ -776,6 +787,13 @@ public class OrderPaymentLedgerService {
     public String recomputeAndPersistFinancialStatus(Order order) {
         OrderFinancialSummary summary = computeSummaryInternal(order);
         order.setFinancialStatus(summary.getFinancialStatus());
+        boolean fullyRefunded = "REFUNDED".equals(summary.getFinancialStatus())
+                || ("FINANCIALLY_CLOSED".equals(summary.getFinancialStatus())
+                        && summary.getSettledRefunds().compareTo(BigDecimal.ZERO) > 0
+                        && summary.getSettledRefunds().compareTo(summary.getSettledCollections()) >= 0);
+        if (fullyRefunded) {
+            order.setPaymentStatus("REFUNDED");
+        }
         orderRepository.save(order);
         return summary.getFinancialStatus();
     }

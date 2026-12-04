@@ -256,4 +256,113 @@ class RefundLifecycleDomainTest {
         assertThat(failed.getFailureMessage()).isEqualTo("Gateway account balance insufficient");
         verify(transactionRepository, never()).saveAndFlush(any());
     }
+
+    @Test
+    @DisplayName("Customer REQUESTED refund rejects amount exceeding available capacity")
+    void testCustomerRequestedRefundRejectsOverCapacity() {
+        when(refundRequestRepository.findByIdempotencyKey("KEY_CUST_OVER")).thenReturn(Optional.empty());
+        when(orderRepository.findByIdAndShopIdWithLock(100L, 10L)).thenReturn(Optional.of(order));
+        when(transactionRepository.findByIdAndOrderIdAndShopIdWithLock(200L, 100L, 10L)).thenReturn(Optional.of(origCollection));
+        when(refundRequestRepository.findByOrderIdAndShopIdAndStatusIn(eq(100L), eq(10L), anyList())).thenReturn(List.of());
+        when(transactionRepository.sumConsumedSettledByOriginalCollectionId(200L)).thenReturn(new BigDecimal("600.00"));
+        when(refundRequestRepository.findByOriginalCollectionIdAndStatusIn(eq(200L), anyList())).thenReturn(List.of());
+
+        assertThatThrownBy(() -> ledgerService.createRefundRequest(
+                10L, 100L, 200L, new BigDecimal("500.00"), "CASH", "Too much", "KEY_CUST_OVER", null, false
+        )).isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("exceeds available collection capacity");
+    }
+
+    @Test
+    @DisplayName("Customer REQUESTED refund rejects conflicting duplicate active request with different idempotency key")
+    void testCustomerRequestedRefundRejectsDuplicateActive() {
+        OrderRefundRequest active = new OrderRefundRequest();
+        active.setId(777L);
+        active.setStatus("REQUESTED");
+
+        when(refundRequestRepository.findByIdempotencyKey("KEY_CUST_DUP_2")).thenReturn(Optional.empty());
+        when(orderRepository.findByIdAndShopIdWithLock(100L, 10L)).thenReturn(Optional.of(order));
+        when(transactionRepository.findByIdAndOrderIdAndShopIdWithLock(200L, 100L, 10L)).thenReturn(Optional.of(origCollection));
+        when(refundRequestRepository.findByOrderIdAndShopIdAndStatusIn(eq(100L), eq(10L), anyList())).thenReturn(List.of(active));
+
+        assertThatThrownBy(() -> ledgerService.createRefundRequest(
+                10L, 100L, 200L, new BigDecimal("200.00"), "CASH", "Duplicate", "KEY_CUST_DUP_2", null, false
+        )).isInstanceOf(IllegalStateException.class)
+          .hasMessageContaining("active refund request already exists");
+    }
+
+    @Test
+    @DisplayName("Repeated customer refund submission with same idempotency key returns existing request idempotently")
+    void testCustomerRefundIdempotentReplay() {
+        OrderRefundRequest existing = new OrderRefundRequest();
+        existing.setId(888L);
+        existing.setOrder(order);
+        existing.setShop(shop);
+        existing.setStatus("REQUESTED");
+        existing.setIdempotencyKey("KEY_SAME_1");
+
+        when(refundRequestRepository.findByIdempotencyKey("KEY_SAME_1")).thenReturn(Optional.of(existing));
+
+        OrderRefundRequest result = ledgerService.createRefundRequest(
+                10L, 100L, 200L, new BigDecimal("200.00"), "CASH", "Retry", "KEY_SAME_1", null, false
+        );
+
+        assertThat(result).isSameAs(existing);
+        verify(refundRequestRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    @DisplayName("Cross-order idempotency key replay throws conflict")
+    void testCrossOrderIdempotencyKeyConflict() {
+        Order otherOrder = new Order();
+        otherOrder.setId(999L);
+        OrderRefundRequest existing = new OrderRefundRequest();
+        existing.setId(889L);
+        existing.setOrder(otherOrder);
+        existing.setShop(shop);
+
+        when(refundRequestRepository.findByIdempotencyKey("KEY_CROSS")).thenReturn(Optional.of(existing));
+
+        assertThatThrownBy(() -> ledgerService.createRefundRequest(
+                10L, 100L, 200L, new BigDecimal("200.00"), "CASH", "Cross", "KEY_CROSS", null, false
+        )).isInstanceOf(IllegalStateException.class)
+          .hasMessageContaining("Idempotency key conflict");
+    }
+
+    @Test
+    @DisplayName("recomputeAndPersistFinancialStatus syncs legacy paymentStatus to REFUNDED only on full refund")
+    void testFinancialAndPaymentStatusConsistency() {
+        order.setPaymentStatus("PAID");
+        when(transactionRepository.sumAmountByOrderIdAndShopIdAndEntryType(100L, 10L, "COLLECTION")).thenReturn(new BigDecimal("1000.00"));
+        when(transactionRepository.sumAmountByOrderIdAndShopIdAndEntryType(100L, 10L, "CORRECTION_REVERSAL")).thenReturn(BigDecimal.ZERO);
+        when(intentRepository.findByOrderIdAndShopIdAndStatusIn(eq(100L), eq(10L), anyList())).thenReturn(List.of());
+        when(reconciliationRepository.existsByOrderIdAndShopIdAndStatus(100L, 10L, "DISCREPANCY")).thenReturn(false);
+
+        // 1. Partial refund -> PARTIALLY_REFUNDED, paymentStatus remains PAID
+        when(transactionRepository.sumAmountByOrderIdAndShopIdAndEntryType(100L, 10L, "REFUND")).thenReturn(new BigDecimal("400.00"));
+        when(refundRequestRepository.findByOrderIdAndShopIdAndStatusIn(eq(100L), eq(10L), anyList())).thenReturn(List.of());
+        String partialStatus = ledgerService.recomputeAndPersistFinancialStatus(order);
+        assertThat(partialStatus).isEqualTo("PARTIALLY_REFUNDED");
+        assertThat(order.getFinancialStatus()).isEqualTo("PARTIALLY_REFUNDED");
+        assertThat(order.getPaymentStatus()).isEqualTo("PAID");
+
+        // 2. Pending refund execution -> REFUND_PENDING, paymentStatus remains PAID
+        OrderRefundRequest pendingReq = new OrderRefundRequest();
+        pendingReq.setId(901L);
+        pendingReq.setStatus("APPROVED");
+        pendingReq.setRequestedAmount(new BigDecimal("600.00"));
+        when(refundRequestRepository.findByOrderIdAndShopIdAndStatusIn(eq(100L), eq(10L), anyList())).thenReturn(List.of(pendingReq));
+        when(transactionRepository.sumSettledByRefundRequestId(901L)).thenReturn(BigDecimal.ZERO);
+        String pendingStatus = ledgerService.recomputeAndPersistFinancialStatus(order);
+        assertThat(pendingStatus).isEqualTo("REFUND_PENDING");
+        assertThat(order.getPaymentStatus()).isEqualTo("PAID");
+
+        // 3. Full refund settled -> REFUNDED and paymentStatus synced to REFUNDED
+        when(transactionRepository.sumAmountByOrderIdAndShopIdAndEntryType(100L, 10L, "REFUND")).thenReturn(new BigDecimal("1000.00"));
+        when(refundRequestRepository.findByOrderIdAndShopIdAndStatusIn(eq(100L), eq(10L), anyList())).thenReturn(List.of());
+        String fullStatus = ledgerService.recomputeAndPersistFinancialStatus(order);
+        assertThat(fullStatus).isEqualTo("REFUNDED");
+        assertThat(order.getFinancialStatus()).isEqualTo("REFUNDED");
+        assertThat(order.getPaymentStatus()).isEqualTo("REFUNDED");
+    }
 }

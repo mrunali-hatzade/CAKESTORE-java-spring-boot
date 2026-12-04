@@ -725,7 +725,7 @@ public class CustomerPaymentController {
             throw new IllegalStateException("Refund service temporarily unavailable");
         }
 
-        // Locate original collection
+        // Locate eligible original collection without blindly picking the last collection
         List<com.cakeplatform.api.modules.payment.ledger.OrderPaymentTransaction> collections =
                 transactionRepository.findByOrderIdAndShopIdOrderByEffectiveAtAscIdAsc(order.getId(), order.getShop().getId())
                         .stream()
@@ -736,7 +736,30 @@ public class CustomerPaymentController {
             throw new IllegalStateException("Order has no verified collections eligible for refund");
         }
 
-        com.cakeplatform.api.modules.payment.ledger.OrderPaymentTransaction origCollection = collections.get(collections.size() - 1);
+        BigDecimal totalAvailable = BigDecimal.ZERO;
+        List<com.cakeplatform.api.modules.payment.ledger.OrderPaymentTransaction> eligibleSingleCollections = new java.util.ArrayList<>();
+        for (com.cakeplatform.api.modules.payment.ledger.OrderPaymentTransaction tx : collections) {
+            BigDecimal avail = ledgerService.computeAvailableCollectionCapacity(tx);
+            if (avail != null && avail.compareTo(BigDecimal.ZERO) > 0) {
+                totalAvailable = totalAvailable.add(avail);
+                if (avail.compareTo(request.getAmount()) >= 0) {
+                    eligibleSingleCollections.add(tx);
+                }
+            }
+        }
+
+        if (request.getAmount().compareTo(totalAvailable) > 0) {
+            throw new IllegalArgumentException(String.format(
+                    "Requested refund ₹%s exceeds available refundable capacity ₹%s",
+                    request.getAmount(), totalAvailable));
+        }
+
+        if (eligibleSingleCollections.size() != 1) {
+            throw new IllegalArgumentException(
+                    "Order has multiple payment collections; please contact the bakery to process or split this refund across collections.");
+        }
+
+        com.cakeplatform.api.modules.payment.ledger.OrderPaymentTransaction origCollection = eligibleSingleCollections.get(0);
         String idempotencyKey = request.getIdempotencyKey();
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
             idempotencyKey = "CUST_REFUND_" + UUID.randomUUID().toString();
@@ -782,6 +805,7 @@ public class CustomerPaymentController {
                         .requestedAmount(r.getRequestedAmount())
                         .status(r.getStatus())
                         .reason(r.getReason())
+                        .rejectionReason("REJECTED".equalsIgnoreCase(r.getStatus()) ? r.getRejectionReason() : null)
                         .refundMethod(r.getRefundMethod())
                         .createdAt(r.getCreatedAt())
                         .updatedAt(r.getUpdatedAt())

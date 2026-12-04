@@ -466,4 +466,69 @@ public class RetailPaymentLedgerPostgresIntegrationTest {
         assertTrue(totalPlatformCollections.compareTo(new BigDecimal("4000.00")) >= 0,
                 "Platform total collections must include both shops (at least 4000.00)");
     }
+
+    @Test
+    @DisplayName("R02-D3 & R02-D7: Concurrent customer refund requests allow only one active request and findByStatusIn returns 0, 1, multiple")
+    void testConcurrentCustomerRefundRequestsAndStatusInQuery() throws Exception {
+        // 0 matching PROCESSING/APPROVED initially for a fresh order
+        List<OrderRefundRequest> none = refundRequestRepository.findByStatusIn(List.of("PROCESSING", "APPROVED"))
+                .stream().filter(r -> r.getOrder().getId().equals(orderA.getId())).toList();
+        assertTrue(none.isEmpty());
+
+        OrderPaymentTransaction coll = ledgerService.recordManualCollection(
+                shopA.getId(), orderA.getId(), new BigDecimal("1000.00"), "CASH",
+                "FULL_OR_BALANCE", "RCPT-CONC", "IDEM-CONC-" + UUID.randomUUID(),
+                null, Instant.now(), "Collection for concurrent refund test"
+        );
+
+        int threads = 2;
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        CountDownLatch startLatch = new CountDownLatch(1);
+        CountDownLatch doneLatch = new CountDownLatch(threads);
+        AtomicInteger successes = new AtomicInteger(0);
+        AtomicInteger rejections = new AtomicInteger(0);
+
+        for (int i = 0; i < threads; i++) {
+            final int idx = i;
+            pool.submit(() -> {
+                try {
+                    startLatch.await();
+                    ledgerService.createRefundRequest(
+                            shopA.getId(), orderA.getId(), coll.getId(), new BigDecimal("400.00"),
+                            "CASH", "Concurrent request " + idx, "CUST-CONC-" + UUID.randomUUID(), null, false
+                    );
+                    successes.incrementAndGet();
+                } catch (IllegalStateException ex) {
+                    rejections.incrementAndGet();
+                } catch (Exception ignored) {
+                } finally {
+                    doneLatch.countDown();
+                }
+            });
+        }
+
+        startLatch.countDown();
+        doneLatch.await();
+        pool.shutdown();
+
+        assertEquals(1, successes.get(), "Exactly one concurrent customer refund request must succeed");
+        assertEquals(1, rejections.get(), "Second concurrent customer refund request must be rejected");
+
+        // Approve the single REQUESTED refund -> findByStatusIn returns 1 for orderA
+        OrderRefundRequest req1 = refundRequestRepository.findByOrderIdAndShopIdOrderByCreatedAtAscIdAsc(orderA.getId(), shopA.getId()).get(0);
+        ledgerService.approveRefundRequest(shopA.getId(), orderA.getId(), req1.getId(), ownerA);
+
+        List<OrderRefundRequest> one = refundRequestRepository.findByStatusIn(List.of("PROCESSING", "APPROVED"))
+                .stream().filter(r -> r.getOrder().getId().equals(orderA.getId())).toList();
+        assertEquals(1, one.size());
+
+        // Add a second owner-initiated APPROVED refund on remaining capacity -> findByStatusIn returns 2
+        ledgerService.createRefundRequest(
+                shopA.getId(), orderA.getId(), coll.getId(), new BigDecimal("200.00"),
+                "CASH", "Owner second partial", "OWN-2-" + UUID.randomUUID(), ownerA, true
+        );
+        List<OrderRefundRequest> multiple = refundRequestRepository.findByStatusIn(List.of("PROCESSING", "APPROVED"))
+                .stream().filter(r -> r.getOrder().getId().equals(orderA.getId())).toList();
+        assertEquals(2, multiple.size());
+    }
 }

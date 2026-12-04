@@ -123,6 +123,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Run Existing Node Test Suite
+        run: npm test
+
+      - name: Run Vitest Unit & Component Suite
+        run: npm run test:unit
+
       - name: Run ESLint
         run: npm run lint
 
