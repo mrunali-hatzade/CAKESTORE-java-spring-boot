@@ -12,6 +12,16 @@ export const SYNTHETIC_OWNER = {
   password: process.env.E2E_OWNER_PASSWORD || 'E2eOwnerPass!2026',
 };
 
+export const SYNTHETIC_SECOND_OWNER = {
+  email: 'e2e-owner2@e2e.cakestore.test',
+  password: process.env.E2E_OWNER_PASSWORD || 'E2eOwnerPass!2026',
+};
+
+export const SYNTHETIC_EXPIRED_OWNER = {
+  email: 'e2e-expired-owner@e2e.cakestore.test',
+  password: process.env.E2E_OWNER_PASSWORD || 'E2eOwnerPass!2026',
+};
+
 let phoneCounter = Math.floor(Date.now() % 90000);
 
 export function nextSyntheticCustomerPhone(): string {

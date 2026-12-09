@@ -24,12 +24,13 @@ test.describe('R-03.4.3 Customer Cart, Persistence & Single-Shop Restriction', (
       )
       .toBe(1);
 
-    const increaseBtn = page.getByRole('button', { name: /Increase quantity/i }).first();
     const drawerBackdrop = page.locator('.fixed.inset-0.z-50').first();
     if (!(await drawerBackdrop.isVisible().catch(() => false))) {
       await page.getByRole('button', { name: /Open cart/i }).first().click();
     }
-    await expect(increaseBtn).toBeVisible();
+    const removeBtn = page.getByRole('button', { name: 'Remove item' }).first();
+    const increaseBtn = removeBtn.locator('xpath=preceding::button[1]');
+    await expect(removeBtn).toBeVisible();
     await expect(page.getByText('E2E Belgian Truffle Cake').first()).toBeVisible();
     await expect(page.getByText('₹950').first()).toBeVisible();
 
@@ -44,7 +45,7 @@ test.describe('R-03.4.3 Customer Cart, Persistence & Single-Shop Restriction', (
     await expect(page.getByText(/₹1,?900/).first()).toBeVisible();
 
     // Remove item -> empty cart
-    await page.getByRole('button', { name: /Remove/i }).first().click();
+    await page.getByRole('button', { name: 'Remove item' }).first().click();
     await expect(page.getByText(/empty/i).first()).toBeVisible();
   });
 

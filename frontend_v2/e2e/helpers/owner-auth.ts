@@ -12,12 +12,13 @@ export interface StaffSession {
   };
 }
 
-export async function authenticateOwner(request: APIRequestContext): Promise<StaffSession> {
+export async function authenticateOwnerWithCredentials(
+  request: APIRequestContext,
+  email: string,
+  password: string
+): Promise<StaffSession> {
   const res = await request.post(`${E2E_API_URL}/api/auth/login`, {
-    data: {
-      email: SYNTHETIC_OWNER.email,
-      password: SYNTHETIC_OWNER.password,
-    },
+    data: { email, password },
   });
   if (!res.ok()) {
     throw new Error(`Owner login failed with HTTP ${res.status()}`);
@@ -34,6 +35,10 @@ export async function authenticateOwner(request: APIRequestContext): Promise<Sta
       fullName: data.fullName,
     },
   };
+}
+
+export async function authenticateOwner(request: APIRequestContext): Promise<StaffSession> {
+  return authenticateOwnerWithCredentials(request, SYNTHETIC_OWNER.email, SYNTHETIC_OWNER.password);
 }
 
 export async function applyStaffSessionToPage(page: Page, session: StaffSession): Promise<void> {

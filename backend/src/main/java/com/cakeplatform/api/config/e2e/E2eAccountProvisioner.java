@@ -5,13 +5,17 @@ import com.cakeplatform.api.modules.product.Product;
 import com.cakeplatform.api.modules.product.ProductAddon;
 import com.cakeplatform.api.modules.product.ProductRepository;
 import com.cakeplatform.api.modules.product.ProductVariant;
+import com.cakeplatform.api.modules.shop.BusinessDocument;
+import com.cakeplatform.api.modules.shop.BusinessDocumentRepository;
 import com.cakeplatform.api.modules.shop.BusinessType;
+import com.cakeplatform.api.modules.shop.DocumentType;
 import com.cakeplatform.api.modules.shop.Shop;
 import com.cakeplatform.api.modules.shop.ShopDeliveryConfig;
 import com.cakeplatform.api.modules.shop.ShopDeliveryConfigRepository;
 import com.cakeplatform.api.modules.shop.ShopRepository;
 import com.cakeplatform.api.modules.shop.ShopStatus;
 import com.cakeplatform.api.modules.shop.VerificationStatus;
+import jakarta.persistence.EntityManager;
 import com.cakeplatform.api.modules.subscription.Subscription;
 import com.cakeplatform.api.modules.subscription.SubscriptionPlan;
 import com.cakeplatform.api.modules.subscription.SubscriptionPlanRepository;
@@ -58,6 +62,8 @@ public class E2eAccountProvisioner {
     private final SubscriptionPlanRepository subscriptionPlanRepository;
     private final SubscriptionRepository subscriptionRepository;
     private final ProductRepository productRepository;
+    private final BusinessDocumentRepository businessDocumentRepository;
+    private final EntityManager entityManager;
     private final PasswordEncoder passwordEncoder;
 
     @Value("${e2e.accounts.admin-email:e2e-admin@e2e.cakestore.test}")
@@ -94,6 +100,34 @@ public class E2eAccountProvisioner {
                 "E2E Second Bakery Owner",
                 "9990000002"
         );
+        User expiredOwner = ensureUser(
+                "e2e-expired-owner@e2e.cakestore.test",
+                ownerPassword,
+                UserRole.SHOP_OWNER,
+                "E2E Expired Bakery Owner",
+                "9990000003"
+        );
+        User pendingKycOwner = ensureUser(
+                "e2e-pending-kyc-owner@e2e.cakestore.test",
+                ownerPassword,
+                UserRole.SHOP_OWNER,
+                "E2E Pending KYC Owner",
+                "9990000004"
+        );
+        User lifecycleOwner = ensureUser(
+                "e2e-lifecycle-owner@e2e.cakestore.test",
+                ownerPassword,
+                UserRole.SHOP_OWNER,
+                "E2E Lifecycle Owner",
+                "9990000005"
+        );
+        User deletedOwner = ensureUser(
+                "e2e-deleted-owner@e2e.cakestore.test",
+                ownerPassword,
+                UserRole.SHOP_OWNER,
+                "E2E Deleted Owner",
+                "9990000006"
+        );
 
         SubscriptionPlan syntheticPlan = ensureSyntheticPlan();
         Shop primaryShop = ensureShop(owner, "E2E Artisan Bakery", ownerEmail, ownerMobile, syntheticPlan);
@@ -103,6 +137,37 @@ public class E2eAccountProvisioner {
                 "e2e-owner2@e2e.cakestore.test",
                 "9990000002",
                 syntheticPlan
+        );
+        Shop expiredShop = ensureExpiredShop(
+                expiredOwner,
+                "E2E Expired Bakery",
+                "e2e-expired-owner@e2e.cakestore.test",
+                "9990000003",
+                syntheticPlan
+        );
+        Shop pendingKycShop = ensurePendingKycShop(
+                pendingKycOwner,
+                "E2E Pending KYC Bakery",
+                "e2e-pending-kyc-owner@e2e.cakestore.test",
+                "9990000004",
+                syntheticPlan
+        );
+        Shop lifecycleShop = ensureShop(
+                lifecycleOwner,
+                "E2E Lifecycle Bakery",
+                "e2e-lifecycle-owner@e2e.cakestore.test",
+                "9990000005",
+                syntheticPlan
+        );
+        lifecycleShop.setStatus(ShopStatus.ACTIVE);
+        lifecycleShop.setVerificationStatus(VerificationStatus.VERIFIED);
+        lifecycleShop.setInactiveReason(null);
+        lifecycleShop = shopRepository.save(lifecycleShop);
+        Long deletedShopId = ensureDeletedShopId(
+                deletedOwner,
+                "E2E Deleted Bakery",
+                "e2e-deleted-owner@e2e.cakestore.test",
+                "9990000006"
         );
 
         Product truffle = ensureTruffleWithVariantsAndAddon(primaryShop);
@@ -123,19 +188,29 @@ public class E2eAccountProvisioner {
                 true
         );
 
-        log.info("[E2E_PROVISIONER] Verified synthetic E2E accounts & catalog (adminId={}, ownerId={}, shopId={}, secondShopId={}).",
-                admin.getId(), owner.getId(), primaryShop.getId(), secondaryShop.getId());
+        log.info("[E2E_PROVISIONER] Verified synthetic E2E accounts & catalog (adminId={}, ownerId={}, shopId={}, secondShopId={}, expiredShopId={}, pendingKycShopId={}, lifecycleShopId={}, deletedShopId={}).",
+                admin.getId(), owner.getId(), primaryShop.getId(), secondaryShop.getId(), expiredShop.getId(), pendingKycShop.getId(), lifecycleShop.getId(), deletedShopId);
 
-        return Map.of(
-                "adminEmail", admin.getEmail(),
-                "ownerEmail", owner.getEmail(),
-                "shopId", primaryShop.getId(),
-                "shopName", primaryShop.getBusinessName(),
-                "secondShopId", secondaryShop.getId(),
-                "secondShopName", secondaryShop.getBusinessName(),
-                "truffleProductId", truffle.getId(),
-                "soldOutProductId", soldOut.getId(),
-                "secondShopProductId", secondaryProduct.getId()
+        return Map.ofEntries(
+                Map.entry("adminEmail", admin.getEmail()),
+                Map.entry("ownerEmail", owner.getEmail()),
+                Map.entry("owner2Email", owner2.getEmail()),
+                Map.entry("expiredOwnerEmail", expiredOwner.getEmail()),
+                Map.entry("shopId", primaryShop.getId()),
+                Map.entry("shopName", primaryShop.getBusinessName()),
+                Map.entry("secondShopId", secondaryShop.getId()),
+                Map.entry("secondShopName", secondaryShop.getBusinessName()),
+                Map.entry("expiredShopId", expiredShop.getId()),
+                Map.entry("pendingKycShopId", pendingKycShop.getId()),
+                Map.entry("pendingKycShopName", pendingKycShop.getBusinessName()),
+                Map.entry("lifecycleShopId", lifecycleShop.getId()),
+                Map.entry("lifecycleShopName", lifecycleShop.getBusinessName()),
+                Map.entry("deletedShopId", deletedShopId),
+                Map.entry("syntheticPlanId", syntheticPlan.getId()),
+                Map.entry("syntheticPlanName", syntheticPlan.getName()),
+                Map.entry("truffleProductId", truffle.getId()),
+                Map.entry("soldOutProductId", soldOut.getId()),
+                Map.entry("secondShopProductId", secondaryProduct.getId())
         );
     }
 
@@ -198,6 +273,127 @@ public class E2eAccountProvisioner {
             sub.setAmount(plan.getPrice());
             sub.setStartDate(LocalDateTime.now().minusDays(1));
             sub.setExpiryDate(LocalDateTime.now().plusDays(30));
+            sub.setAutoRenew(false);
+            subscriptionRepository.save(sub);
+        }
+
+        return shop;
+    }
+
+    private Shop ensurePendingKycShop(User owner, String businessName, String email, String phone, SubscriptionPlan plan) {
+        Shop shop = shopRepository.findByOwnerId(owner.getId()).stream().findFirst().orElse(null);
+        if (shop == null) {
+            shop = new Shop();
+            shop.setOwner(owner);
+            shop.setBusinessName(businessName);
+            shop.setDescription("Synthetic pending KYC bakery for Playwright E2E admin verification checks");
+            shop.setEmail(email);
+            shop.setPhone(phone);
+            shop.setAddress("300 E2E KYC Lane");
+            shop.setAddressLine1("300 E2E KYC Lane");
+            shop.setCity("Bengaluru");
+            shop.setState("Karnataka");
+            shop.setPincode("560001");
+            shop.setFssaiRegistration("11223344556677");
+            shop.setBusinessType(BusinessType.HOME_BAKERY);
+            shop.setIsOwnerEnabled(true);
+            shop.setIsMarketplaceRestricted(false);
+        }
+        shop.setStatus(ShopStatus.PENDING);
+        shop.setVerificationStatus(VerificationStatus.PROCESSING);
+        shop.setInactiveReason(null);
+        shop = shopRepository.save(shop);
+
+        List<BusinessDocument> docs = businessDocumentRepository.findByShopId(shop.getId());
+        if (docs.isEmpty()) {
+            BusinessDocument doc = new BusinessDocument();
+            doc.setShop(shop);
+            doc.setDocumentType(DocumentType.FSSAI_CERTIFICATE);
+            doc.setFileUrl("/uploads/documents/e2e-synthetic-fssai.pdf");
+            doc.setStatus(VerificationStatus.PROCESSING);
+            businessDocumentRepository.save(doc);
+        } else {
+            for (BusinessDocument doc : docs) {
+                doc.setStatus(VerificationStatus.PROCESSING);
+                businessDocumentRepository.save(doc);
+            }
+        }
+
+        if (subscriptionRepository.findFirstByShopIdAndStatusOrderByCreatedAtDesc(shop.getId(), SubscriptionStatus.ACTIVE).isEmpty()) {
+            Subscription sub = new Subscription();
+            sub.setShop(shop);
+            sub.setPlan(plan);
+            sub.setStatus(SubscriptionStatus.ACTIVE);
+            sub.setAmount(plan.getPrice());
+            sub.setStartDate(LocalDateTime.now().minusDays(1));
+            sub.setExpiryDate(LocalDateTime.now().plusDays(30));
+            sub.setAutoRenew(false);
+            subscriptionRepository.save(sub);
+        }
+
+        return shop;
+    }
+
+    private Long ensureDeletedShopId(User owner, String businessName, String email, String phone) {
+        @SuppressWarnings("unchecked")
+        List<Number> existingIds = entityManager
+                .createNativeQuery("SELECT id FROM shops WHERE owner_id = :ownerId ORDER BY id ASC LIMIT 1")
+                .setParameter("ownerId", owner.getId())
+                .getResultList();
+        if (!existingIds.isEmpty()) {
+            return existingIds.get(0).longValue();
+        }
+        Shop shop = new Shop();
+        shop.setOwner(owner);
+        shop.setBusinessName(businessName);
+        shop.setDescription("Synthetic soft-deleted bakery for read-only inspection E2E checks");
+        shop.setEmail(email);
+        shop.setPhone(phone);
+        shop.setAddress("400 E2E Deleted Lane");
+        shop.setAddressLine1("400 E2E Deleted Lane");
+        shop.setCity("Bengaluru");
+        shop.setState("Karnataka");
+        shop.setPincode("560001");
+        shop.setBusinessType(BusinessType.HOME_BAKERY);
+        shop.setStatus(ShopStatus.INACTIVE);
+        shop.setVerificationStatus(VerificationStatus.VERIFIED);
+        shop.setIsOwnerEnabled(false);
+        shop.setIsMarketplaceRestricted(false);
+        shop.setDeleted(true);
+        shop = shopRepository.save(shop);
+        return shop.getId();
+    }
+
+    private Shop ensureExpiredShop(User owner, String businessName, String email, String phone, SubscriptionPlan plan) {
+        Shop shop = shopRepository.findByOwnerId(owner.getId()).stream().findFirst().orElse(null);
+        if (shop == null) {
+            shop = new Shop();
+            shop.setOwner(owner);
+            shop.setBusinessName(businessName);
+            shop.setDescription("Synthetic expired bakery for Playwright E2E subscription enforcement checks");
+            shop.setEmail(email);
+            shop.setPhone(phone);
+            shop.setAddress("200 E2E Expired Lane");
+            shop.setAddressLine1("200 E2E Expired Lane");
+            shop.setCity("Bengaluru");
+            shop.setState("Karnataka");
+            shop.setPincode("560001");
+            shop.setBusinessType(BusinessType.HOME_BAKERY);
+            shop.setStatus(ShopStatus.EXPIRED);
+            shop.setVerificationStatus(VerificationStatus.VERIFIED);
+            shop.setIsOwnerEnabled(true);
+            shop.setIsMarketplaceRestricted(false);
+            shop = shopRepository.save(shop);
+        }
+
+        if (subscriptionRepository.findFirstByShopIdOrderByCreatedAtDesc(shop.getId()).isEmpty()) {
+            Subscription sub = new Subscription();
+            sub.setShop(shop);
+            sub.setPlan(plan);
+            sub.setStatus(SubscriptionStatus.EXPIRED);
+            sub.setAmount(plan.getPrice());
+            sub.setStartDate(LocalDateTime.now().minusDays(40));
+            sub.setExpiryDate(LocalDateTime.now().minusDays(5));
             sub.setAutoRenew(false);
             subscriptionRepository.save(sub);
         }

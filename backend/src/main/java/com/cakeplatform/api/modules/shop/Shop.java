@@ -24,6 +24,7 @@ public class Shop {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @com.fasterxml.jackson.annotation.JsonProperty("isDeleted")
     @Column(name = "is_deleted", nullable = false)
     private boolean isDeleted = false;
 

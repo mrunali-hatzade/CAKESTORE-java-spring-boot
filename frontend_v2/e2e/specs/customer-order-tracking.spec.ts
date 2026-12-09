@@ -49,9 +49,9 @@ test.describe('R-03.4.3 Customer Order Tracking & Security Isolation', () => {
     await page.reload();
     await expect(page.getByText(orderNumber).first()).toBeVisible();
 
-    // Invalid order lookup fails safely
+    // Invalid/unowned order lookup does not leak order data and gates behind OTP verification
     await page.goto('/orders/ORD-DOES-NOT-EXIST-999');
-    await expect(page.getByText(/not found|could not|unable/i).first()).toBeVisible();
+    await expect(page.getByText(/Verify Phone to Track Order/i).first()).toBeVisible();
 
     // Second customer session cannot access owner/admin endpoints or first customer's order list
     const otherCustomer = await authenticateCustomerViaOtp(request);

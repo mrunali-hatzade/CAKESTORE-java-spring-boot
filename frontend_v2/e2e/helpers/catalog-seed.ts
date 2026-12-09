@@ -6,6 +6,16 @@ export interface E2eSeedCatalog {
   shopName: string;
   secondShopId: number;
   secondShopName: string;
+  expiredShopId?: number;
+  pendingKycShopId?: number;
+  pendingKycShopName?: string;
+  lifecycleShopId?: number;
+  lifecycleShopName?: string;
+  deletedShopId?: number;
+  syntheticPlanId?: number;
+  syntheticPlanName?: string;
+  owner2Email?: string;
+  expiredOwnerEmail?: string;
   truffleProductId: number;
   soldOutProductId: number;
   secondShopProductId: number;

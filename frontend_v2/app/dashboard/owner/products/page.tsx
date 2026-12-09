@@ -215,7 +215,8 @@ function OwnerProductsContent() {
 
   const handleToggleStock = async (p: Product) => {
     try {
-      const updatedStock = !p.inStock;
+      const currentlyInStock = (p.inStock ?? p.availability) !== false;
+      const updatedStock = !currentlyInStock;
       await productsApi.updateProduct(p.id, {
         name: p.name,
         description: p.description,
@@ -227,7 +228,11 @@ function OwnerProductsContent() {
         imageUrl: p.imageUrl,
         variants: p.variants,
       });
-      setProducts(products.map((item) => (item.id === p.id ? { ...item, inStock: updatedStock } : item)));
+      setProducts(
+        products.map((item) =>
+          item.id === p.id ? { ...item, inStock: updatedStock, availability: updatedStock } : item
+        )
+      );
       toast.success(updatedStock ? 'Marked as In Stock' : 'Marked as Sold Out');
     } catch (err: any) {
       toast.error(err.message || 'Failed to update stock status');
@@ -476,14 +481,14 @@ function OwnerProductsContent() {
                         <button
                           onClick={() => handleToggleStock(p)}
                           className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-all cursor-pointer ${
-                            p.inStock !== false
+                            (p.inStock ?? p.availability) !== false
                               ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
                               : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
                           }`}
                           title="Click to toggle stock"
                         >
-                          <span className={`w-1.5 h-1.5 rounded-full ${p.inStock !== false ? 'bg-emerald-600' : 'bg-rose-600'}`} />
-                          {p.inStock !== false ? 'In Stock' : 'Sold Out'}
+                          <span className={`w-1.5 h-1.5 rounded-full ${(p.inStock ?? p.availability) !== false ? 'bg-emerald-600' : 'bg-rose-600'}`} />
+                          {(p.inStock ?? p.availability) !== false ? 'In Stock' : 'Sold Out'}
                         </button>
                       </td>
 
