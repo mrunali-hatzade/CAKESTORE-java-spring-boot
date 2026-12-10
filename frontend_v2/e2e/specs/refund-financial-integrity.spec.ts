@@ -40,8 +40,7 @@ test.describe('R-03.4.6 Refund Partial Refunds, Idempotency & Financial Integrit
       {
         headers: { Authorization: `Bearer ${customerAuth.session.token}` },
         data: {
-          requestedAmount: 200,
-          refundMethod: 'CASH',
+          amount: 200,
           reason: 'Partial damage on frosting',
           idempotencyKey: key1,
         },
@@ -54,8 +53,7 @@ test.describe('R-03.4.6 Refund Partial Refunds, Idempotency & Financial Integrit
       {
         headers: { Authorization: `Bearer ${customerAuth.session.token}` },
         data: {
-          requestedAmount: 200,
-          refundMethod: 'CASH',
+          amount: 200,
           reason: 'Partial damage on frosting',
           idempotencyKey: key1,
         },
@@ -92,8 +90,7 @@ test.describe('R-03.4.6 Refund Partial Refunds, Idempotency & Financial Integrit
       {
         headers: { Authorization: `Bearer ${customerAuth.session.token}` },
         data: {
-          requestedAmount: 400,
-          refundMethod: 'CASH',
+          amount: 400,
           reason: 'Exceeds remaining refundable balance',
           idempotencyKey: `e2e-over-${Date.now()}`,
         },
@@ -107,8 +104,7 @@ test.describe('R-03.4.6 Refund Partial Refunds, Idempotency & Financial Integrit
       {
         headers: { Authorization: `Bearer ${customerAuth.session.token}` },
         data: {
-          requestedAmount: 350,
-          refundMethod: 'CASH',
+          amount: 350,
           reason: 'Remaining balance adjustment',
           idempotencyKey: `e2e-idem-2-${Date.now()}`,
         },

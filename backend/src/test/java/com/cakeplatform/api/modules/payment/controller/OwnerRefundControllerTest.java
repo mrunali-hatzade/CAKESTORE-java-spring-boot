@@ -27,6 +27,7 @@ import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -206,7 +207,13 @@ public class OwnerRefundControllerTest {
     void approveRefund_ReturnsApproved() throws Exception {
         OrderRefundRequest req = buildRefund(504L, "REQUESTED", "CASH");
         OrderRefundRequest approved = buildRefund(504L, "APPROVED", "CASH");
-        when(refundRequestRepository.findByIdAndShopIdWithLock(504L, 101L)).thenReturn(Optional.of(req));
+        when(refundRequestRepository.findByIdAndShopIdWithLock(504L, 101L)).thenAnswer(inv -> {
+            org.junit.jupiter.api.Assertions.assertTrue(
+                    TransactionSynchronizationManager.isActualTransactionActive(),
+                    "DEF-05: approveRefund must execute inside an active transaction for PESSIMISTIC_WRITE lock"
+            );
+            return Optional.of(req);
+        });
         when(ledgerService.approveRefundRequest(101L, 1001L, 504L, ownerUser)).thenReturn(approved);
 
         mockMvc.perform(post("/api/owner/refunds/504/approve").with(authentication(ownerAuth)))
@@ -220,7 +227,13 @@ public class OwnerRefundControllerTest {
         OrderRefundRequest req = buildRefund(505L, "REQUESTED", "CASH");
         OrderRefundRequest rejected = buildRefund(505L, "REJECTED", "CASH");
         rejected.setRejectionReason("Cake already delivered and accepted");
-        when(refundRequestRepository.findByIdAndShopIdWithLock(505L, 101L)).thenReturn(Optional.of(req));
+        when(refundRequestRepository.findByIdAndShopIdWithLock(505L, 101L)).thenAnswer(inv -> {
+            org.junit.jupiter.api.Assertions.assertTrue(
+                    TransactionSynchronizationManager.isActualTransactionActive(),
+                    "DEF-05: rejectRefund must execute inside an active transaction for PESSIMISTIC_WRITE lock"
+            );
+            return Optional.of(req);
+        });
         when(ledgerService.rejectRefundRequest(101L, 1001L, 505L, "Cake already delivered and accepted", ownerUser))
                 .thenReturn(rejected);
 
@@ -238,7 +251,13 @@ public class OwnerRefundControllerTest {
     void cancelRefund_ReturnsCancelled() throws Exception {
         OrderRefundRequest req = buildRefund(506L, "APPROVED", "CASH");
         OrderRefundRequest cancelled = buildRefund(506L, "CANCELLED", "CASH");
-        when(refundRequestRepository.findByIdAndShopIdWithLock(506L, 101L)).thenReturn(Optional.of(req));
+        when(refundRequestRepository.findByIdAndShopIdWithLock(506L, 101L)).thenAnswer(inv -> {
+            org.junit.jupiter.api.Assertions.assertTrue(
+                    TransactionSynchronizationManager.isActualTransactionActive(),
+                    "DEF-05: cancelRefund must execute inside an active transaction for PESSIMISTIC_WRITE lock"
+            );
+            return Optional.of(req);
+        });
         when(ledgerService.cancelRefundRequest(101L, 1001L, 506L)).thenReturn(cancelled);
 
         mockMvc.perform(post("/api/owner/refunds/506/cancel").with(authentication(ownerAuth)))
@@ -251,7 +270,13 @@ public class OwnerRefundControllerTest {
     void dispatchRefund_OfflineAndInvalidTransition() throws Exception {
         OrderRefundRequest approved = buildRefund(507L, "APPROVED", "CASH");
         OrderRefundRequest settled = buildRefund(507L, "SETTLED", "CASH");
-        when(refundRequestRepository.findByIdAndShopIdWithLock(507L, 101L)).thenReturn(Optional.of(approved));
+        when(refundRequestRepository.findByIdAndShopIdWithLock(507L, 101L)).thenAnswer(inv -> {
+            org.junit.jupiter.api.Assertions.assertTrue(
+                    TransactionSynchronizationManager.isActualTransactionActive(),
+                    "DEF-05: dispatchRefund must execute inside an active transaction for PESSIMISTIC_WRITE lock"
+            );
+            return Optional.of(approved);
+        });
         when(ledgerService.executeRefund(
                 eq(101L), eq(1001L), eq(507L), eq(new BigDecimal("400.00")),
                 isNull(), eq("UPI-REF-77"), eq("OFFLINE_REFUND_SETTLE_507"), eq(ownerUser)

@@ -289,6 +289,89 @@ describe('Owner Products Page & ProductModal (R-03.3.3)', () => {
     });
   });
 
+  it('renders Sold Out and toggles correctly when backend provides availability without inStock (DEF-03)', async () => {
+    const user = userEvent.setup();
+    let putPayload = null as Record<string, unknown> | null;
+
+    const backendStyleProduct = makeProduct({ id: 103, name: 'Backend Availability Cake', availability: false });
+    delete (backendStyleProduct as { inStock?: boolean }).inStock;
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/api/owner/products/103') && init?.method === 'PUT') {
+        putPayload = JSON.parse(String(init.body));
+        const updated = makeProduct({ id: 103, name: 'Backend Availability Cake', availability: true });
+        delete (updated as { inStock?: boolean }).inStock;
+        return jsonResponse(updated);
+      }
+      if (url.includes('/api/owner/products')) {
+        return jsonResponse({ content: [backendStyleProduct], totalPages: 1, totalElements: 1 });
+      }
+      if (url.includes('/api/owner/categories')) {
+        return jsonResponse([{ id: 1, name: 'Chocolate Cakes' }]);
+      }
+      if (url.includes('/api/owner/shop')) {
+        return jsonResponse({ id: 10, name: 'Akurdi Artisan Bakes' });
+      }
+      return jsonResponse({});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderProductsPage();
+    await screen.findByText('Backend Availability Cake');
+
+    const toggleBtn = screen.getByTitle('Click to toggle stock');
+    expect(toggleBtn).toHaveTextContent('Sold Out');
+    expect(screen.getByAltText('Backend Availability Cake')).toHaveClass('grayscale', 'opacity-50');
+
+    await user.click(toggleBtn);
+    await waitFor(() => expect(putPayload).not.toBeNull());
+    expect(putPayload).toMatchObject({ inStock: true, availability: true });
+    await waitFor(() => expect(screen.getByTitle('Click to toggle stock')).toHaveTextContent('In Stock'));
+    expect(screen.getByAltText('Backend Availability Cake')).not.toHaveClass('grayscale');
+  });
+
+  it('keeps thumbnail grayscale and stock badge consistent across inStock and availability precedence (R-03.6.1)', async () => {
+    const availFalseOnly = makeProduct({ id: 201, name: 'Avail False Only', availability: false });
+    delete (availFalseOnly as { inStock?: boolean }).inStock;
+
+    const inStockFalse = makeProduct({ id: 202, name: 'InStock False', inStock: false, availability: true });
+    const inStockTrueWins = makeProduct({ id: 203, name: 'InStock True Wins', inStock: true, availability: false });
+
+    const availTrueOnly = makeProduct({ id: 204, name: 'Avail True Only', availability: true });
+    delete (availTrueOnly as { inStock?: boolean }).inStock;
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/owner/products')) {
+        return jsonResponse({
+          content: [availFalseOnly, inStockFalse, inStockTrueWins, availTrueOnly],
+          totalPages: 1,
+          totalElements: 4,
+        });
+      }
+      if (url.includes('/api/owner/categories')) {
+        return jsonResponse([{ id: 1, name: 'Chocolate Cakes' }]);
+      }
+      if (url.includes('/api/owner/shop')) {
+        return jsonResponse({ id: 10, name: 'Akurdi Artisan Bakes' });
+      }
+      return jsonResponse({});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderProductsPage();
+    await screen.findByText('Avail False Only');
+
+    expect(screen.getByAltText('Avail False Only')).toHaveClass('grayscale', 'opacity-50');
+    expect(screen.getByAltText('InStock False')).toHaveClass('grayscale', 'opacity-50');
+    expect(screen.getByAltText('InStock True Wins')).not.toHaveClass('grayscale');
+    expect(screen.getByAltText('Avail True Only')).not.toHaveClass('grayscale');
+
+    const badges = screen.getAllByTitle('Click to toggle stock').map((el) => el.textContent?.trim());
+    expect(badges).toEqual(['Sold Out', 'Sold Out', 'In Stock', 'In Stock']);
+  });
+
   it('handles 401 unauthorized response on owner catalog load safely', async () => {
     const fetchMock = defaultFetchRouter((url) => {
       if (url.includes('/api/owner/products')) {

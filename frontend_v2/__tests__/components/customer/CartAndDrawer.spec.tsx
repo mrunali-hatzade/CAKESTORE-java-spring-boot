@@ -82,6 +82,26 @@ function CartHarness() {
       <button type="button" onClick={() => clearCart()}>
         Clear Cart
       </button>
+      <button
+        type="button"
+        onClick={() => {
+          clearCart();
+          setLastResult(
+            JSON.stringify(
+              addItem(
+                makeItem({
+                  productId: 202,
+                  name: 'Other Shop Cake',
+                  shopId: 99,
+                  shopName: 'Other Bakery',
+                })
+              )
+            )
+          );
+        }}
+      >
+        Switch Shop Immediately
+      </button>
 
       {items.map((item) => (
         <div key={item.cartLineId} data-testid={`line-${item.cartLineId}`}>
@@ -168,6 +188,15 @@ describe('CartContext & CartDrawer', () => {
     expect(screen.getByTestId('line-count')).toHaveTextContent('0');
     expect(screen.getByTestId('total-price')).toHaveTextContent('0');
     expect(screen.getByTestId('shop-id')).toHaveTextContent('none');
+
+    // Re-add shop 10 item, then synchronously clearCart() + addItem(shop 99) in one click (DEF-01)
+    await user.click(screen.getByRole('button', { name: 'Add Base Item' }));
+    expect(screen.getByTestId('shop-id')).toHaveTextContent('10');
+    await user.click(screen.getByRole('button', { name: 'Switch Shop Immediately' }));
+    expect(screen.getByTestId('last-result')).toHaveTextContent('{"success":true}');
+    expect(screen.getByTestId('shop-id')).toHaveTextContent('99');
+    expect(screen.getByTestId('line-count')).toHaveTextContent('1');
+    expect(screen.getByTestId('total-price')).toHaveTextContent('550');
   });
 
   it('hydrates from localStorage and recovers safely from malformed JSON', async () => {

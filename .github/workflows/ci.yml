@@ -93,6 +93,7 @@ jobs:
         with:
           name: surefire-test-reports
           path: backend/target/surefire-reports/**
+          retention-days: 14
           if-no-files-found: warn
 
       - name: Build Docker image
@@ -127,7 +128,16 @@ jobs:
         run: npm test
 
       - name: Run Vitest Unit & Component Suite
-        run: npm run test:unit
+        run: npm run test:unit -- --no-file-parallelism --reporter=default --reporter=junit --outputFile=test-reports/vitest-junit.xml
+
+      - name: Upload Frontend Test Reports
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frontend-test-reports
+          path: frontend_v2/test-reports/**
+          retention-days: 14
+          if-no-files-found: warn
 
       - name: Run ESLint
         run: npm run lint
@@ -138,9 +148,116 @@ jobs:
       - name: Run Next.js production build
         run: npm run build
 
+  e2e-validation:
+    name: Playwright Browser E2E (Isolated cake_platform_e2e)
+    needs: [build-and-test, frontend-validation]
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    services:
+      postgres-e2e:
+        image: postgres:16
+        env:
+          POSTGRES_DB: cake_platform_e2e
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: password
+        ports:
+          - 5434:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d cake_platform_e2e"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    env:
+      E2E_DB_URL: jdbc:postgresql://localhost:5434/cake_platform_e2e
+      E2E_DB_USERNAME: postgres
+      E2E_DB_PASSWORD: password
+      E2E_JWT_SECRET: ci-e2e-only-test-jwt-secret-key-must-be-at-least-256-bits-long-123456
+      E2E_OTP_CAPTURE_TOKEN: ci-e2e-otp-capture-token
+      E2E_BASE_URL: http://localhost:3100
+      NEXT_PUBLIC_API_URL: http://localhost:8082
+      E2E_SKIP_WEBSERVER: "1"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: frontend_v2/package-lock.json
+
+      - name: Install Frontend Dependencies & Chromium
+        working-directory: frontend_v2
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Build Frontend for E2E
+        working-directory: frontend_v2
+        run: npm run build
+
+      - name: Build Backend Artifact
+        working-directory: backend
+        run: mvn -B package -DskipTests
+
+      - name: Start E2E Backend & Frontend Services
+        run: |
+          nohup java -jar backend/target/*.jar --spring.profiles.active=e2e --server.port=8082 > /tmp/e2e-backend.log 2>&1 &
+          echo $! > /tmp/e2e-backend.pid
+          for i in $(seq 1 60); do
+            if curl -sf http://localhost:8082/actuator/health > /dev/null; then
+              echo "E2E backend is UP"
+              break
+            fi
+            sleep 2
+          done
+          nohup npm --prefix frontend_v2 run start -- -p 3100 > /tmp/e2e-frontend.log 2>&1 &
+          echo $! > /tmp/e2e-frontend.pid
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:3100 > /dev/null; then
+              echo "E2E frontend is UP"
+              break
+            fi
+            sleep 1
+          done
+          node frontend_v2/e2e/helpers/readiness.mjs
+
+      - name: Run Playwright E2E Suite
+        working-directory: frontend_v2
+        run: npm run test:e2e
+
+      - name: Stop E2E Services
+        if: always()
+        run: |
+          if [ -f /tmp/e2e-frontend.pid ]; then kill $(cat /tmp/e2e-frontend.pid) || true; fi
+          if [ -f /tmp/e2e-backend.pid ]; then kill $(cat /tmp/e2e-backend.pid) || true; fi
+
+      - name: Upload Playwright Report & Failure Artifacts
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-e2e-report
+          path: |
+            frontend_v2/playwright-report/**
+            frontend_v2/test-results/**
+          retention-days: 14
+          if-no-files-found: warn
+
   push-image:
     name: Push Image to Azure Container Registry
-    needs: [build-and-test, frontend-validation]
+    needs: [build-and-test, frontend-validation, e2e-validation]
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
 

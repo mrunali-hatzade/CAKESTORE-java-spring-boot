@@ -126,6 +126,7 @@ public class OwnerRefundController {
      * Approve a customer-submitted refund request.
      */
     @PostMapping("/{refundId}/approve")
+    @org.springframework.transaction.annotation.Transactional
     public ResponseEntity<OwnerRefundResponse> approveRefund(
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @PathVariable Long refundId) {
@@ -149,6 +150,7 @@ public class OwnerRefundController {
      * Reject a customer-submitted refund request.
      */
     @PostMapping("/{refundId}/reject")
+    @org.springframework.transaction.annotation.Transactional
     public ResponseEntity<OwnerRefundResponse> rejectRefund(
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @PathVariable Long refundId,
@@ -174,6 +176,7 @@ public class OwnerRefundController {
      * Cancel an unexecuted refund request.
      */
     @PostMapping("/{refundId}/cancel")
+    @org.springframework.transaction.annotation.Transactional
     public ResponseEntity<OwnerRefundResponse> cancelRefund(
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @PathVariable Long refundId) {
@@ -294,6 +297,7 @@ public class OwnerRefundController {
      * - For CASH / MANUAL_UPI: confirms offline disbursement and executes immediate ledger settlement
      */
     @PostMapping("/{refundId}/dispatch")
+    @org.springframework.transaction.annotation.Transactional
     public ResponseEntity<OwnerRefundResponse> dispatchRefund(
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @PathVariable Long refundId,

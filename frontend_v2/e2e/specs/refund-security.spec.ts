@@ -38,8 +38,7 @@ test.describe('R-03.4.6 Refund Security, RBAC & Tenant Isolation', () => {
       {
         headers: { Authorization: `Bearer ${customerAuth.session.token}` },
         data: {
-          requestedAmount: 100,
-          refundMethod: 'CASH',
+          amount: 100,
           reason: 'Security isolation test',
           idempotencyKey: `e2e-sec-${Date.now()}`,
         },

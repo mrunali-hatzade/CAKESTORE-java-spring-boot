@@ -173,12 +173,20 @@ public class Day3Phase3SecurityE2ETest {
     }
 
     @Test
-    @DisplayName("IDOR: Shop A Owner attempting to access Shop B Products")
+    @DisplayName("IDOR: Shop A Owner attempting to delete Shop B Product")
     void testShopAOwnerAccessShopB() throws Exception {
-        // We assume /api/owner/products/{id} but we need to check the exact endpoint. 
-        // If there's an endpoint that takes a shop ID in path or product ID of shop B.
-        mockMvc.perform(get("/api/owner/products/999").header("Authorization", "Bearer " + ownerAToken))
-                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().is5xxServerError()); // Or whatever it returns (404/403)
+        com.cakeplatform.api.modules.product.Product shopBProduct = new com.cakeplatform.api.modules.product.Product();
+        shopBProduct.setShop(shopB);
+        shopBProduct.setName("Shop B Secret Cake");
+        shopBProduct.setPrice(java.math.BigDecimal.valueOf(500));
+        shopBProduct.setAvailability(true);
+        shopBProduct.setStatus("ACTIVE");
+        shopBProduct = productRepository.save(shopBProduct);
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .delete("/api/owner/products/" + shopBProduct.getId())
+                        .header("Authorization", "Bearer " + ownerAToken))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().is4xxClientError());
     }
 
     @Test

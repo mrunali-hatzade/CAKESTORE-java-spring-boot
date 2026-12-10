@@ -56,7 +56,7 @@ test.describe('R-03.4.4 Owner Order Management, Lifecycle & Refund Entry Points'
     await page.reload();
     await page.getByPlaceholder(/Search by order #, customer, phone/i).fill(order.orderNumber);
     const completedRow = page.locator('tr', { hasText: `#${order.orderNumber}` }).first();
-    await expect(completedRow.getByText(/Completed/i).first()).toBeVisible();
+    await expect(completedRow).toContainText(/Completed/i);
 
     // Backend rejects invalid transition from terminal COMPLETED state
     const invalidTransitionRes = await request.patch(

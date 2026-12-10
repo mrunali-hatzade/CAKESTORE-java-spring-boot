@@ -128,8 +128,7 @@ test.describe('R-03.4.6 Customer Refund Request, Tracking & Access Isolation', (
       {
         headers: { Authorization: `Bearer ${customerAuth.session.token}` },
         data: {
-          requestedAmount: 300,
-          refundMethod: 'MANUAL_UPI',
+          amount: 300,
           reason: 'Late delivery',
           idempotencyKey: `e2e-cust-rej-${Date.now()}`,
         },

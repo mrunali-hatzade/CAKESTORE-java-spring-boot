@@ -1,7 +1,9 @@
 package com.cakeplatform.api.modules.storefront;
 
 import com.cakeplatform.api.modules.product.Product;
+import com.cakeplatform.api.modules.product.ProductImage;
 import com.cakeplatform.api.modules.product.ProductRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.cakeplatform.api.modules.shop.Shop;
 import com.cakeplatform.api.modules.shop.ShopRepository;
 import com.cakeplatform.api.modules.shop.ShopStatus;
@@ -42,6 +44,9 @@ public class StorefrontCacheSubscriptionTest {
 
     @Autowired
     private ProductRepository productRepository;
+
+    @Autowired
+    private ObjectMapper objectMapper;
 
     @Autowired
     private SubscriptionRepository subscriptionRepository;
@@ -247,5 +252,42 @@ public class StorefrontCacheSubscriptionTest {
             boolean nonExistentResult = storefrontService.isShopSubscriptionValid(999999L);
             assertFalse(nonExistentResult);
         });
+    }
+
+    @Test
+    @DisplayName("DEF-02: getShopProducts (miss/hit) and getTopRatedProducts serialize product images without LazyInitializationException")
+    void testShopProductsAndTopRated_SerializeLazyImagesOnCacheHit() throws Exception {
+        Subscription sub = new Subscription();
+        sub.setShop(shop1);
+        sub.setStatus(SubscriptionStatus.ACTIVE);
+        sub.setAmount(BigDecimal.ZERO);
+        sub.setStartDate(LocalDateTime.now());
+        sub.setExpiryDate(LocalDateTime.now().plusDays(30));
+        subscriptionRepository.save(sub);
+
+        ProductImage img = new ProductImage();
+        img.setProduct(product1);
+        img.setImageUrl("https://cdn.example.com/cache-cake.png");
+        img.setDisplayOrder(0);
+        product1.getImages().add(img);
+        product1 = productRepository.save(product1);
+
+        // Cache miss
+        List<Product> missProducts = storefrontService.getShopProducts(shop1.getId());
+        assertFalse(missProducts.isEmpty());
+        String missJson = objectMapper.writeValueAsString(missProducts);
+        assertTrue(missJson.contains("https://cdn.example.com/cache-cake.png"));
+
+        // Cache hit
+        assertNotNull(cacheManager.getCache("shopProducts").get(shop1.getId()));
+        List<Product> hitProducts = storefrontService.getShopProducts(shop1.getId());
+        String hitJson = objectMapper.writeValueAsString(hitProducts);
+        assertTrue(hitJson.contains("https://cdn.example.com/cache-cake.png"));
+
+        // Top rated products
+        List<Product> topRated = storefrontService.getTopRatedProducts(shop1.getId(), 5);
+        assertFalse(topRated.isEmpty());
+        String topRatedJson = objectMapper.writeValueAsString(topRated);
+        assertTrue(topRatedJson.contains("https://cdn.example.com/cache-cake.png"));
     }
 }

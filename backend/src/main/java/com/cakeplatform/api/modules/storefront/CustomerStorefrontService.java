@@ -889,6 +889,7 @@ public class CustomerStorefrontService {
             if (p.getVariants() != null) p.getVariants().size();
             if (p.getAddons() != null) p.getAddons().size();
             if (p.getImages() != null) p.getImages().size();
+            if (p.getHighlights() != null) p.getHighlights().size();
         }
         
         return products;
@@ -904,6 +905,7 @@ public class CustomerStorefrontService {
             if (p.getVariants() != null) p.getVariants().size();
             if (p.getAddons() != null) p.getAddons().size();
             if (p.getImages() != null) p.getImages().size();
+            if (p.getHighlights() != null) p.getHighlights().size();
         }
         
         return products;

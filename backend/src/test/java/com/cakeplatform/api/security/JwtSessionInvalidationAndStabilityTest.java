@@ -76,12 +76,8 @@ public class JwtSessionInvalidationAndStabilityTest {
     @BeforeEach
     void setUp() {
         org.springframework.security.core.context.SecurityContextHolder.clearContext();
-        jdbcTemplate.execute("DELETE FROM revoked_tokens");
-        jdbcTemplate.execute("DELETE FROM password_reset_tokens");
-        jdbcTemplate.execute("DELETE FROM shops WHERE owner_id IN (SELECT id FROM users WHERE email LIKE '%@cakestore.test')");
-        jdbcTemplate.execute("DELETE FROM users WHERE email LIKE '%@cakestore.test'");
 
-        String suffix = String.valueOf(System.nanoTime() % 1000000);
+        String suffix = java.util.UUID.randomUUID().toString().substring(0, 8);
 
         // 1. Create Test Owner
         testOwner = new User();

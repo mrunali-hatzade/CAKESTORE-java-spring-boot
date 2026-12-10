@@ -38,8 +38,7 @@ test.describe('R-03.4.6 Owner Refund Review & Offline Dispatch', () => {
       {
         headers: { Authorization: `Bearer ${customerAuth.session.token}` },
         data: {
-          requestedAmount: 200,
-          refundMethod: 'MANUAL_UPI',
+          amount: 200,
           reason: 'Box crushed during pickup',
           idempotencyKey: `e2e-own-ref-${Date.now()}`,
         },
@@ -52,23 +51,24 @@ test.describe('R-03.4.6 Owner Refund Review & Offline Dispatch', () => {
 
     const searchInput = page.getByPlaceholder(/Search/i).first();
     await searchInput.fill(order.orderNumber);
-    await expect(page.getByText(order.orderNumber).first()).toBeVisible();
+    const row = page.locator('tr', { hasText: order.orderNumber }).first();
+    await expect(row).toBeVisible();
 
-    // Open RefundDetailsModal
-    await page.getByText(order.orderNumber).first().click();
+    // Open RefundDetailsModal via Review button
+    await row.getByRole('button', { name: 'Review' }).click();
     await expect(page.getByText('₹200.00').first()).toBeVisible();
     await expect(page.getByText('Box crushed during pickup').first()).toBeVisible();
 
     // Approve Request
     await page.getByRole('button', { name: /Approve Request/i }).click();
-    await expect(page.getByText('Approve Refund Request')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Approve Refund Request' })).toBeVisible();
     await page.getByRole('button', { name: 'Approve Refund' }).click();
-    await expect(page.getByText(/APPROVED/i).first()).toBeVisible();
+    await expect(row).toContainText(/APPROVED/i);
 
     // Reload and confirm APPROVED persisted
     await page.reload();
     await page.getByPlaceholder(/Search/i).first().fill(order.orderNumber);
-    await page.getByText(order.orderNumber).first().click();
+    await page.locator('tr', { hasText: order.orderNumber }).first().getByRole('button', { name: 'Review' }).click();
 
     // Record Offline Disbursement (MANUAL_UPI) with synthetic UTR reference
     await page
@@ -77,7 +77,7 @@ test.describe('R-03.4.6 Owner Refund Review & Offline Dispatch', () => {
     await page.getByRole('button', { name: /Record Offline Disbursement/i }).click();
     await page.getByRole('button', { name: 'Confirm & Record Settled' }).click();
 
-    await expect(page.getByText(/SETTLED/i).first()).toBeVisible();
+    await expect(page.locator('tr', { hasText: order.orderNumber }).first()).toContainText(/SETTLED/i);
     await expect(page.getByRole('button', { name: /Record Offline Disbursement/i })).toHaveCount(0);
 
     // Customer sees SETTLED and updated remaining balance (₹350.00)
@@ -120,8 +120,7 @@ test.describe('R-03.4.6 Owner Refund Review & Offline Dispatch', () => {
       {
         headers: { Authorization: `Bearer ${customerAuth.session.token}` },
         data: {
-          requestedAmount: 150,
-          refundMethod: 'CASH',
+          amount: 150,
           reason: 'Changed mind after pickup',
           idempotencyKey: `e2e-own-rej-${Date.now()}`,
         },
@@ -131,7 +130,7 @@ test.describe('R-03.4.6 Owner Refund Review & Offline Dispatch', () => {
     const { page } = ownerAuth;
     await page.goto('/dashboard/owner/refunds');
     await page.getByPlaceholder(/Search/i).first().fill(order.orderNumber);
-    await page.getByText(order.orderNumber).first().click();
+    await page.locator('tr', { hasText: order.orderNumber }).first().getByRole('button', { name: 'Review' }).click();
 
     await page.getByRole('button', { name: /^Reject$/i }).click();
     const reasonInput = page.getByLabel(/Rejection Reason/i);
@@ -142,10 +141,10 @@ test.describe('R-03.4.6 Owner Refund Review & Offline Dispatch', () => {
 
     await reasonInput.fill('Item already consumed cleanly');
     await page.getByRole('button', { name: /Confirm Rejection/i }).click();
-    await expect(page.getByText(/REJECTED/i).first()).toBeVisible();
+    await expect(page.locator('tr', { hasText: order.orderNumber }).first()).toContainText(/REJECTED/i);
 
     await page.reload();
     await page.getByPlaceholder(/Search/i).first().fill(order.orderNumber);
-    await expect(page.getByText(/REJECTED/i).first()).toBeVisible();
+    await expect(page.locator('tr', { hasText: order.orderNumber }).first()).toContainText(/REJECTED/i);
   });
 });

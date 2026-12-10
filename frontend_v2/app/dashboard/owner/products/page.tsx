@@ -383,9 +383,9 @@ function OwnerProductsContent() {
                             <img
                               src={p.imageUrl || FALLBACK_CAKE}
                               alt={p.name}
-                              className={`w-full h-full object-cover ${p.inStock === false ? 'grayscale opacity-50' : ''}`}
+                              className={`w-full h-full object-cover ${(p.inStock ?? p.availability) === false ? 'grayscale opacity-50' : ''}`}
                             />
-                            {p.inStock === false && (
+                            {(p.inStock ?? p.availability) === false && (
                               <div className="absolute inset-0 bg-red-900/20 flex items-center justify-center backdrop-blur-[1px]">
                                 <X className="w-4 h-4 text-white drop-shadow" />
                               </div>
