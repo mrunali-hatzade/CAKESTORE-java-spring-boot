@@ -372,6 +372,39 @@ describe('Owner Products Page & ProductModal (R-03.3.3)', () => {
     expect(badges).toEqual(['Sold Out', 'Sold Out', 'In Stock', 'In Stock']);
   });
 
+  it('authors and submits product add-ons in ProductModal (M0 Task 2)', async () => {
+    const user = userEvent.setup();
+    let createdPayload: Record<string, unknown> | null = null;
+
+    const fetchMock = defaultFetchRouter((url, init) => {
+      if (url.endsWith('/api/owner/products') && init?.method === 'POST') {
+        createdPayload = JSON.parse(String(init.body));
+        return jsonResponse(makeProduct({ id: 301, name: 'Add-on Celebration Cake' }), 201);
+      }
+      return null;
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderProductsPage();
+    await screen.findByText('Belgian Dark Truffle');
+
+    await user.click(screen.getByRole('button', { name: /Add Cake/i }));
+    await user.type(await screen.findByPlaceholderText(/Add-on \(e\.g\. Gold Topper\)/i), 'Gold Topper');
+    await user.type(screen.getByPlaceholderText(/Add-on Price/i), '99');
+    await user.click(screen.getByRole('button', { name: 'Add Add-on' }));
+    expect(screen.getByText('Gold Topper')).toBeInTheDocument();
+
+    const nameInput = screen.getByPlaceholderText(/Truffle/i);
+    await user.type(nameInput, 'Add-on Celebration Cake');
+
+    await user.click(screen.getByRole('button', { name: /Publish Cake to Catalog/i }));
+    await waitFor(() => expect(createdPayload).not.toBeNull());
+    expect(createdPayload).toMatchObject({
+      name: 'Add-on Celebration Cake',
+      addons: [{ name: 'Gold Topper', price: 99, isAvailable: true }],
+    });
+  });
+
   it('handles 401 unauthorized response on owner catalog load safely', async () => {
     const fetchMock = defaultFetchRouter((url) => {
       if (url.includes('/api/owner/products')) {

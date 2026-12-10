@@ -19,6 +19,7 @@ import { categoriesApi } from '@/lib/api/categories';
 import {
   Product,
   ProductVariant,
+  ProductAddon,
   ProductImage,
   ProductHighlight,
   Category,
@@ -93,6 +94,9 @@ export function ProductModal({
   const [newHighlightInput, setNewHighlightInput] = useState('');
 
   const [variants, setVariants] = useState<ProductVariant[]>([]);
+  const [addons, setAddons] = useState<ProductAddon[]>([]);
+  const [newAddonName, setNewAddonName] = useState('');
+  const [newAddonPrice, setNewAddonPrice] = useState('');
 
   // Inline Category Creator
   const [inlineCatOpen, setInlineCatOpen] = useState(false);
@@ -203,6 +207,7 @@ export function ProductModal({
         setNewHighlightInput('');
 
         setVariants(p.variants && p.variants.length > 0 ? [...p.variants] : []);
+        setAddons(p.addons && p.addons.length > 0 ? [...p.addons] : []);
       } else {
         setName('');
         setDescription('');
@@ -231,6 +236,7 @@ export function ProductModal({
           { name: '500g', price: 450, isAvailable: true },
           { name: '1 kg', price: 850, isAvailable: true },
         ]);
+        setAddons([]);
       }
     }
   }, [isOpen, editingProduct, isDuplicate]);
@@ -383,6 +389,22 @@ export function ProductModal({
     }
   };
 
+  const handleAddAddon = () => {
+    const trimmed = newAddonName.trim();
+    const pNum = Number(newAddonPrice);
+    if (!trimmed || isNaN(pNum) || pNum < 0 || newAddonPrice === '') {
+      toast.error('Please enter a valid add-on name and non-negative price.');
+      return;
+    }
+    setAddons((prev) => [...prev, { name: trimmed, price: pNum, isAvailable: true }]);
+    setNewAddonName('');
+    setNewAddonPrice('');
+  };
+
+  const handleRemoveAddon = (index: number) => {
+    setAddons((prev) => prev.filter((_, idx) => idx !== index));
+  };
+
   const handleQuickCreateCategory = async () => {
     const trimmed = inlineCatName.trim();
     if (!trimmed) {
@@ -445,6 +467,11 @@ export function ProductModal({
       images: imagePayload,
       highlights: highlightPayload,
       variants,
+      addons: addons.map((a) => ({
+        name: a.name.trim(),
+        price: Number(a.price),
+        isAvailable: a.isAvailable !== false,
+      })),
     };
 
     try {
@@ -992,6 +1019,53 @@ export function ProductModal({
                     className="text-xs shrink-0 h-8"
                   >
                     + Add
+                  </Button>
+                </div>
+              </div>
+
+              {/* Product Add-ons */}
+              <div className="space-y-2 pt-3 border-t border-brand-border/40">
+                <span className="text-[11px] font-bold text-owner-heading block">Product Add-ons (Optional):</span>
+                {addons.length > 0 && (
+                  <div className="space-y-1.5">
+                    {addons.map((addon, idx) => (
+                      <div
+                        key={idx}
+                        className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-white border border-owner-border/70 text-xs"
+                      >
+                        <span className="font-semibold text-owner-heading truncate">{addon.name}</span>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-owner-muted">+₹{addon.price}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveAddon(idx)}
+                            className="text-owner-muted hover:text-red-600 p-1 transition-colors cursor-pointer"
+                            title="Remove add-on"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input
+                    type="text"
+                    placeholder="Add-on (e.g. Gold Topper)"
+                    value={newAddonName}
+                    onChange={(e) => setNewAddonName(e.target.value)}
+                    className="px-2.5 py-1.5 text-xs rounded-xl border border-owner-border bg-white text-owner-heading focus:outline-none focus:ring-1 focus:ring-brand-plum"
+                  />
+                  <input
+                    type="number"
+                    placeholder="Add-on Price (₹)"
+                    value={newAddonPrice}
+                    onChange={(e) => setNewAddonPrice(e.target.value)}
+                    className="px-2.5 py-1.5 text-xs rounded-xl border border-owner-border bg-white text-owner-heading focus:outline-none focus:ring-1 focus:ring-brand-plum"
+                  />
+                  <Button type="button" variant="secondary" size="sm" onClick={handleAddAddon}>
+                    Add Add-on
                   </Button>
                 </div>
               </div>

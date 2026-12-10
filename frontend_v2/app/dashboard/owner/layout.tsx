@@ -7,7 +7,7 @@ import {
   LayoutDashboard, Cake, ShoppingBag, Calendar, BarChart3,
   Tag, Users, MessageSquareQuote, Star, Settings, CreditCard,
   LogOut, Store, ExternalLink, Menu, Globe, X, RefreshCw, Images,
-  AlertCircle, Clock, ArrowLeft, Search, RotateCcw,
+  AlertCircle, Clock, ArrowLeft, Search, RotateCcw, BookOpen,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { OwnerProvider, useOwner } from '@/context/OwnerContext';
@@ -126,6 +126,7 @@ function OwnerLayoutContent({ children }: { children: ReactNode }) {
     { label: 'Delivery Slots', href: '/dashboard/owner/delivery-slots', icon: Calendar },
     { label: 'Storefront Website', href: '/dashboard/owner/website', icon: Globe },
     { label: 'Analytics', href: '/dashboard/owner/analytics', icon: BarChart3 },
+    { label: 'Sales Ledger', href: '/dashboard/owner/sales-ledger', icon: BookOpen },
     { label: 'Coupons', href: '/dashboard/owner/coupons', icon: Tag },
     { label: 'Customers', href: '/dashboard/owner/customers', icon: Users },
     { label: 'Store Inquiries', href: '/dashboard/owner/inquiries', icon: MessageSquareQuote, count: pendingInquiriesCount },

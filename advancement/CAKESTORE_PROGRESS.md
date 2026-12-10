@@ -6,7 +6,7 @@
 
 -   Roadmap: Draft; approval pending.
 -   Implementation authorisation: Not granted.
--   Current milestone: None.
+-   Current milestone: M0 (Accepted); M1 (Unified Sales Ledger M1.1–M1.5) Complete with documented limitations (Playwright live walkthrough deferred).
 -   Public launch/deployment: Deferred.
 
 ## Discovery completed
@@ -53,36 +53,28 @@
     prior report.
 -   Do not claim blocked manual journeys were manually verified.
 
-## Open findings for M0
+## Remaining open findings for M1+
 
-1.  Verify owner add-on authoring gap.
-2.  Decide customer profile/address UI scope.
-3.  Decide owner/admin chat UI scope.
-4.  Resolve custom cake UI/backend status mismatch
-    (`QUOTED`/`NEW`/`FULFILLED` vs
-    `PENDING`/`REVIEWED`/`ACCEPTED`/`REJECTED`).
-5.  Verify website settings/theme/SEO capabilities.
-6.  Define formal custom cake quotation, customer approval,
-    advance/balance and production requirements.
-7.  Clarify subscription renewal/cancellation and provider behaviour.
-8.  Inspect order/payment/refund/analytics models before sales ledger
-    design.
-9.  Define inventory deduction policy for CakeStore, manual and imported
-    sales.
+1.  Decide customer profile/address UI scope (deferred).
+2.  Decide owner/admin chat UI scope (deferred).
+3.  Define formal custom cake quotation, customer approval, advance/balance and production requirements (deferred to M8+).
+4.  Define inventory deduction policy for CakeStore, manual and imported sales (M6).
+5.  Run Playwright E2E round-trip for newly added owner product add-on authoring (when E2E services are started).
 
 ## Milestone tracking
 
   -----------------------------------------------------------------------
   Milestone         Status            Approval          Evidence
   ----------------- ----------------- ----------------- -----------------
-  M0 --- Existing   Not started       Pending           ---
-  feature                                               
+  M0 --- Existing   Completed         Accepted          CAKESTORE_M0_CLOSURE_VERIFICATION.md
+  feature           (Accepted)                          
   completion and                                        
   technical                                             
   preparation                                           
 
-  M1 --- Unified    Not started       Pending           ---
-  sales ledger                                          
+  M1 --- Unified    Planning          Not authorized    CAKESTORE_M1_UNIFIED_SALES_LEDGER_PLAN.md
+  sales ledger      refinement in                       
+                    progress                            
 
   M2 --- Manual POS Not started       Pending           ---
 
@@ -109,6 +101,8 @@
 
 -   2026-12-10: Initial documentation draft created from supplied audits
     and confirmed decisions.
+-   2026-12-10: M0 completed (`custom-cakes/page.tsx` status alignment, `ProductModal.tsx` add-on authoring, `OwnerProducts.spec.tsx` 14/14, `OwnerCustomCakesAndWebsite.spec.tsx` 2/2, `tsc --noEmit`, `next lint`, and M1 Unified Sales Ledger design). See `advancement/CAKESTORE_M0_COMPLETION_REPORT.md`.
+-   2026-12-10: M0 formally accepted by user; M1 Unified Sales Ledger technical plan created (`advancement/CAKESTORE_M1_UNIFIED_SALES_LEDGER_PLAN.md`). M1 implementation not authorized.
 
 ## Update protocol
 

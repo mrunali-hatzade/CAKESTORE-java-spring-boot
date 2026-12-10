@@ -159,9 +159,9 @@ function OwnerCustomCakesContent() {
 
   // KPI counters
   const totalCount = customCakes.length;
-  const pendingCount = customCakes.filter((c) => (c.status === 'PENDING' || c.status === 'NEW') && !c.convertedOrderId).length;
-  const quotedCount = customCakes.filter((c) => c.status === 'QUOTED' && !c.convertedOrderId).length;
-  const acceptedCount = customCakes.filter((c) => c.status === 'ACCEPTED' || c.status === 'FULFILLED' || !!c.convertedOrderId).length;
+  const pendingCount = customCakes.filter((c) => (c.status || '').toUpperCase() === 'PENDING' && !c.convertedOrderId).length;
+  const reviewedCount = customCakes.filter((c) => (c.status || '').toUpperCase() === 'REVIEWED' && !c.convertedOrderId).length;
+  const acceptedCount = customCakes.filter((c) => (c.status || '').toUpperCase() === 'ACCEPTED' || !!c.convertedOrderId).length;
 
   // Handle Review Modal open
   const handleOpenCakeModal = (cake: CustomCakeRequest) => {
@@ -184,17 +184,12 @@ function OwnerCustomCakesContent() {
     }
     switch ((cake.status || '').toUpperCase()) {
       case 'PENDING':
-      case 'NEW':
         return <Badge variant="warning">Pending Review</Badge>;
-      case 'QUOTED':
-        return <Badge variant="plum">Quote Sent</Badge>;
       case 'REVIEWED':
         return <Badge variant="info">Reviewed</Badge>;
       case 'ACCEPTED':
-      case 'FULFILLED':
         return <Badge variant="success">Accepted</Badge>;
       case 'REJECTED':
-      case 'DECLINED':
         return <Badge variant="error">Declined</Badge>;
       default:
         return <Badge variant="default">{cake.status || 'PENDING'}</Badge>;
@@ -335,8 +330,8 @@ function OwnerCustomCakesContent() {
             <Sparkles className="w-5 h-5" />
           </div>
           <div>
-            <p className="text-xs font-semibold text-owner-muted">Quotes Sent</p>
-            <p className="text-xl font-bold font-serif text-owner-heading">{quotedCount}</p>
+            <p className="text-xs font-semibold text-owner-muted">Reviewed</p>
+            <p className="text-xl font-bold font-serif text-owner-heading">{reviewedCount}</p>
           </div>
         </Card>
 
@@ -378,7 +373,6 @@ function OwnerCustomCakesContent() {
           >
             <option value="ALL">All Statuses</option>
             <option value="PENDING">Pending Review</option>
-            <option value="QUOTED">Quote Sent</option>
             <option value="REVIEWED">Reviewed</option>
             <option value="ACCEPTED">Accepted / Converted</option>
             <option value="REJECTED">Declined</option>
