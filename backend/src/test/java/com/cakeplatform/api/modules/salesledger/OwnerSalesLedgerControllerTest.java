@@ -2,6 +2,8 @@ package com.cakeplatform.api.modules.salesledger;
 
 import com.cakeplatform.api.modules.order.Order;
 import com.cakeplatform.api.modules.order.OrderRepository;
+import com.cakeplatform.api.modules.payment.ledger.OrderPaymentTransaction;
+import com.cakeplatform.api.modules.payment.ledger.OrderPaymentTransactionRepository;
 import com.cakeplatform.api.modules.shop.Shop;
 import com.cakeplatform.api.modules.shop.ShopRepository;
 import com.cakeplatform.api.modules.shop.ShopStatus;
@@ -53,6 +55,9 @@ class OwnerSalesLedgerControllerTest {
 
     @Autowired
     private OrderRepository orderRepository;
+
+    @Autowired
+    private OrderPaymentTransactionRepository paymentTransactionRepository;
 
     @Autowired
     private SalesLedgerService salesLedgerService;
@@ -140,6 +145,21 @@ class OwnerSalesLedgerControllerTest {
         orderB.setDeliveryCharge(BigDecimal.ZERO);
         orderB.setTotalAmount(new BigDecimal("400.00"));
         orderB = orderRepository.save(orderB);
+
+        OrderPaymentTransaction txA = new OrderPaymentTransaction();
+        txA.setTransactionRef("TXN-CTRL-A");
+        txA.setOrder(orderA);
+        txA.setShop(shopA);
+        txA.setAmount(new BigDecimal("550.00"));
+        txA.setCurrency("INR");
+        txA.setEntryType("COLLECTION");
+        txA.setPaymentMethod("ONLINE_GATEWAY");
+        txA.setCollectionPurpose("FULL_OR_BALANCE");
+        txA.setGatewayProvider("RAZORPAY");
+        txA.setIdempotencyKey("IDEM-CTRL-A");
+        txA.setProvenance("VERIFIED_GATEWAY");
+        txA.setEffectiveAt(java.time.Instant.now());
+        paymentTransactionRepository.save(txA);
 
         entryA = salesLedgerService.reconcileOrder(shopA.getId(), orderA.getId(), ownerA);
         entryB = salesLedgerService.reconcileOrder(shopB.getId(), orderB.getId(), ownerB);

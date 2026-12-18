@@ -87,6 +87,15 @@ public class SalesEntry {
     @Column(name = "import_batch_id")
     private Long importBatchId;
 
+    @Column(name = "customer_name", length = 120)
+    private String customerName;
+
+    @Column(name = "customer_phone", length = 32)
+    private String customerPhone;
+
+    @Column(name = "entry_mode", length = 32)
+    private String entryMode;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "created_by_user_id")
     private User createdByUser;

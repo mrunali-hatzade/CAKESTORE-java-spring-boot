@@ -122,7 +122,7 @@ public class OwnerRefundControllerTest {
         collectionTx.setAmount(new BigDecimal("1000.00"));
         collectionTx.setCurrency("INR");
 
-        when(shopAccessValidator.getShopByOwnerId(11L)).thenReturn(ownerShop);
+        when(shopAccessValidator.validateOrderFulfillmentAccess(11L)).thenReturn(ownerShop);
         when(userRepository.findById(11L)).thenReturn(Optional.of(ownerUser));
     }
 

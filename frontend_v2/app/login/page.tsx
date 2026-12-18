@@ -175,7 +175,7 @@ export default function LoginPage() {
             </div>
           )}
 
-          {error && <ErrorState message={error} className="text-left" />}
+          {error && <ErrorState title="Unable to Sign In" message={error} className="text-left" />}
 
           {/* Login Form */}
           <form onSubmit={handleSubmit} className="space-y-4">

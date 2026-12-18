@@ -156,11 +156,16 @@ public class WebhookController {
                 log.info("Webhook idempotency: Event {} already processed. Skipping duplicate.", eventIdHeader);
                 return ResponseEntity.ok("Webhook processed (idempotent duplicate)");
             }
-            // Save event record atomically
+            // Save event record atomically; concurrent duplicate insert returns 200 idempotently
             WebhookEvent webhookEvent = new WebhookEvent();
             webhookEvent.setEventId(eventIdHeader);
             webhookEvent.setEventType(event);
-            webhookEventRepository.saveAndFlush(webhookEvent);
+            try {
+                webhookEventRepository.saveAndFlush(webhookEvent);
+            } catch (DataIntegrityViolationException ex) {
+                log.info("Webhook idempotency (concurrent): Event {} already recorded. Skipping duplicate.", eventIdHeader);
+                return ResponseEntity.ok("Webhook processed (idempotent duplicate)");
+            }
 
             @SuppressWarnings("unchecked")
             Map<String, Object> payloadData = (Map<String, Object>) payload.get("payload");
@@ -362,17 +367,19 @@ public class WebhookController {
 
                         // Validate Amount & Currency against authoritative Order record
                         Object amountObj = entity.get("amount");
-                        if (amountObj != null) {
-                            long capturedAmountPaise = amountObj instanceof Number
-                                    ? ((Number) amountObj).longValue()
-                                    : Long.parseLong(String.valueOf(amountObj));
-                            long expectedAmountPaise = order.getTotalAmount().multiply(BigDecimal.valueOf(100))
-                                    .setScale(0, java.math.RoundingMode.UNNECESSARY).longValueExact();
-                            if (capturedAmountPaise != expectedAmountPaise) {
-                                log.warn("Webhook rejected: Amount mismatch for order {}. Expected {}, got {}",
-                                        orderNumber, expectedAmountPaise, capturedAmountPaise);
-                                return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("Amount mismatch");
-                            }
+                        if (amountObj == null) {
+                            log.warn("Webhook rejected: Missing payment amount for order {}", orderNumber);
+                            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("Missing payment amount");
+                        }
+                        long capturedAmountPaise = amountObj instanceof Number
+                                ? ((Number) amountObj).longValue()
+                                : Long.parseLong(String.valueOf(amountObj));
+                        long expectedAmountPaise = order.getTotalAmount().multiply(BigDecimal.valueOf(100))
+                                .setScale(0, java.math.RoundingMode.UNNECESSARY).longValueExact();
+                        if (capturedAmountPaise != expectedAmountPaise) {
+                            log.warn("Webhook rejected: Amount mismatch for order {}. Expected {}, got {}",
+                                    orderNumber, expectedAmountPaise, capturedAmountPaise);
+                            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("Amount mismatch");
                         }
                         String capturedCurrency = (String) entity.get("currency");
                         if (capturedCurrency != null && !"INR".equalsIgnoreCase(capturedCurrency)) {
@@ -583,6 +590,9 @@ public class WebhookController {
         Payment payment = paymentRepository.findByProviderPaymentId(transactionId)
                 .or(() -> paymentRepository.findByProviderOrderId(razorpayOrderId))
                 .orElseGet(Payment::new);
+        if (payment.getShop() != null && !payment.getShop().getId().equals(order.getShop().getId())) {
+            throw new IllegalStateException("Payment ownership mismatch for order " + order.getOrderNumber());
+        }
         payment.setShop(order.getShop());
         payment.setAmount(order.getTotalAmount());
         payment.setCurrency("INR");

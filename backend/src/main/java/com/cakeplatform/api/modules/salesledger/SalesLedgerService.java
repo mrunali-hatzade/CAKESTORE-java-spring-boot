@@ -4,6 +4,13 @@ import com.cakeplatform.api.modules.order.Order;
 import com.cakeplatform.api.modules.order.OrderRepository;
 import com.cakeplatform.api.modules.payment.ledger.OrderPaymentTransaction;
 import com.cakeplatform.api.modules.payment.ledger.OrderPaymentTransactionRepository;
+import com.cakeplatform.api.modules.product.Product;
+import com.cakeplatform.api.modules.product.ProductAddon;
+import com.cakeplatform.api.modules.product.ProductAddonRepository;
+import com.cakeplatform.api.modules.product.ProductRepository;
+import com.cakeplatform.api.modules.product.ProductVariant;
+import com.cakeplatform.api.modules.product.ProductVariantRepository;
+import com.cakeplatform.api.modules.salesledger.dto.ManualPosCommands.*;
 import com.cakeplatform.api.modules.shop.Shop;
 import com.cakeplatform.api.modules.shop.ShopRepository;
 import com.cakeplatform.api.modules.user.User;
@@ -28,6 +35,11 @@ public class SalesLedgerService {
     private final OrderRepository orderRepository;
     private final OrderPaymentTransactionRepository paymentTransactionRepository;
     private final ShopRepository shopRepository;
+    private final SalesEntryItemRepository salesEntryItemRepository;
+    private final SalesEntryCollectionRepository salesEntryCollectionRepository;
+    private final ProductRepository productRepository;
+    private final ProductVariantRepository productVariantRepository;
+    private final ProductAddonRepository productAddonRepository;
 
     @Transactional
     public SalesEntry reconcileOrder(Long shopId, Long orderId, User actor) {
@@ -64,13 +76,15 @@ public class SalesLedgerService {
 
         entry = salesEntryRepository.saveAndFlush(entry);
 
-        // Sync existing payment/refund transactions idempotently without duplicating events
+        // Sync existing payment/refund/reversal transactions idempotently without duplicating events
         List<OrderPaymentTransaction> txs = paymentTransactionRepository
                 .findByOrderIdAndShopIdOrderByEffectiveAtAscIdAsc(orderId, shopId);
 
+        java.util.Map<Long, OrderPaymentTransaction> collectionsById = new java.util.HashMap<>();
         BigDecimal collected = BigDecimal.ZERO;
         for (OrderPaymentTransaction tx : txs) {
             if ("COLLECTION".equalsIgnoreCase(tx.getEntryType())) {
+                collectionsById.put(tx.getId(), tx);
                 collected = collected.add(nonNull(tx.getAmount()));
             } else if ("REFUND".equalsIgnoreCase(tx.getEntryType())) {
                 String txKey = "TXN_REFUND_" + tx.getId();
@@ -82,6 +96,28 @@ public class SalesLedgerService {
                     adj.setAmount(nonNull(tx.getAmount()));
                     adj.setSourceTransaction(tx);
                     adj.setReason("Reconciled from payment transaction " + tx.getTransactionRef());
+                    adj.setIdempotencyKey(txKey);
+                    adj.setRecordedByUser(actor);
+                    adjustmentRepository.save(adj);
+                }
+            } else if ("CORRECTION_REVERSAL".equalsIgnoreCase(tx.getEntryType())) {
+                Long origId = tx.getOriginalCollectionId();
+                if (origId == null || !collectionsById.containsKey(origId)) {
+                    throw new IllegalStateException("Invalid or cross-order original collection linkage for reversal " + tx.getId());
+                }
+                collected = collected.subtract(nonNull(tx.getAmount()));
+                if (collected.compareTo(BigDecimal.ZERO) < 0) {
+                    throw new IllegalStateException("Cumulative correction reversals exceed collected amount for order " + orderId);
+                }
+                String txKey = "TXN_REVERSAL_" + tx.getId();
+                if (adjustmentRepository.findByShopIdAndIdempotencyKey(shopId, txKey).isEmpty()) {
+                    SalesLedgerAdjustment adj = new SalesLedgerAdjustment();
+                    adj.setShop(order.getShop());
+                    adj.setSalesEntry(entry);
+                    adj.setAdjustmentType("CORRECTION");
+                    adj.setAmount(nonNull(tx.getAmount()));
+                    adj.setSourceTransaction(tx);
+                    adj.setReason("Reconciled correction reversal " + tx.getTransactionRef());
                     adj.setIdempotencyKey(txKey);
                     adj.setRecordedByUser(actor);
                     adjustmentRepository.save(adj);
@@ -205,6 +241,16 @@ public class SalesLedgerService {
         return adjustmentRepository.findBySalesEntryIdAndShopIdOrderByCreatedAtAscIdAsc(salesEntryId, shopId);
     }
 
+    private boolean isProviderMethod(String paymentMethod) {
+        if (paymentMethod == null) {
+            return false;
+        }
+        String normalized = paymentMethod.trim().toUpperCase(java.util.Locale.ROOT);
+        return "ONLINE_GATEWAY".equals(normalized)
+                || "CARD_POS".equals(normalized)
+                || "CARD".equals(normalized);
+    }
+
     public void recomputeProjections(SalesEntry entry) {
         List<SalesLedgerAdjustment> adjustments = adjustmentRepository
                 .findBySalesEntryIdAndShopIdOrderByCreatedAtAscIdAsc(entry.getId(), entry.getShop().getId());
@@ -225,8 +271,39 @@ public class SalesLedgerService {
                     .subtract(totalRefunds);
             entry.setNetRevenue(net.max(BigDecimal.ZERO));
 
-            BigDecimal expected = nonNull(entry.getGrossAmount())
-                    .subtract(nonNull(entry.getDiscountAmount()))
+            BigDecimal providerNet = BigDecimal.ZERO;
+            if (entry.getSourceOrder() != null) {
+                List<OrderPaymentTransaction> txs = paymentTransactionRepository
+                        .findByOrderIdAndShopIdOrderByEffectiveAtAscIdAsc(
+                                entry.getSourceOrder().getId(), entry.getShop().getId());
+                java.util.Map<Long, OrderPaymentTransaction> collectionsById = new java.util.HashMap<>();
+                for (OrderPaymentTransaction tx : txs) {
+                    if ("COLLECTION".equalsIgnoreCase(tx.getEntryType())) {
+                        collectionsById.put(tx.getId(), tx);
+                        if (isProviderMethod(tx.getPaymentMethod())) {
+                            providerNet = providerNet.add(nonNull(tx.getAmount()));
+                        }
+                    } else if ("REFUND".equalsIgnoreCase(tx.getEntryType())
+                            || "CORRECTION_REVERSAL".equalsIgnoreCase(tx.getEntryType())) {
+                        OrderPaymentTransaction orig = tx.getOriginalCollectionId() != null
+                                ? collectionsById.get(tx.getOriginalCollectionId())
+                                : null;
+                        if (orig != null && isProviderMethod(orig.getPaymentMethod())) {
+                            providerNet = providerNet.subtract(nonNull(tx.getAmount()));
+                        }
+                    }
+                }
+            } else {
+                List<SalesEntryCollection> posCollections = salesEntryCollectionRepository
+                        .findBySalesEntryIdAndShopIdOrderByCollectedAtAscIdAsc(entry.getId(), entry.getShop().getId());
+                for (SalesEntryCollection col : posCollections) {
+                    if (isProviderMethod(col.getPaymentMethod())) {
+                        providerNet = providerNet.add(nonNull(col.getAmount()));
+                    }
+                }
+            }
+
+            BigDecimal expected = providerNet
                     .subtract(nonNull(entry.getPlatformFeeAmount()))
                     .subtract(nonNull(entry.getGatewayFeeAmount()));
             entry.setExpectedSettlementAmount(expected.max(BigDecimal.ZERO));
@@ -245,5 +322,367 @@ public class SalesLedgerService {
 
     private BigDecimal nonNull(BigDecimal v) {
         return v != null ? v : BigDecimal.ZERO;
+    }
+
+    // ==================== M2.2 Manual POS Service Operations ====================
+
+    @Transactional
+    public SalesEntry createManualPosSale(Long shopId, CreateManualPosSaleCommand cmd, User actor) {
+        if (cmd.idempotencyKey() != null && !cmd.idempotencyKey().isBlank()) {
+            Optional<SalesEntry> existing = salesEntryRepository.findByShopIdAndIdempotencyKey(shopId, cmd.idempotencyKey().trim());
+            if (existing.isPresent()) {
+                return existing.get();
+            }
+        }
+
+        Shop shop = shopRepository.findById(shopId)
+                .orElseThrow(() -> new IllegalArgumentException("Shop not found: " + shopId));
+
+        String channel = cmd.sourceChannel() != null ? cmd.sourceChannel().trim().toUpperCase() : "WALK_IN";
+        if (!java.util.Set.of("WALK_IN", "WHATSAPP", "PHONE").contains(channel)) {
+            throw new IllegalArgumentException("Unsupported manual POS channel: " + channel);
+        }
+
+        String mode = cmd.entryMode() != null ? cmd.entryMode().trim().toUpperCase() : "";
+        if (!"QUICK_TOTAL".equals(mode) && !"ITEM_WISE".equals(mode)) {
+            throw new IllegalArgumentException("entryMode must be QUICK_TOTAL or ITEM_WISE");
+        }
+
+        List<PosSaleItemCommand> items = cmd.items() != null ? cmd.items() : List.of();
+        if ("QUICK_TOTAL".equals(mode) && !items.isEmpty()) {
+            throw new IllegalArgumentException("QUICK_TOTAL sale must not contain item rows");
+        }
+        if ("ITEM_WISE".equals(mode) && items.isEmpty()) {
+            throw new IllegalArgumentException("ITEM_WISE sale requires at least one item");
+        }
+
+        SalesEntry entry = new SalesEntry();
+        entry.setShop(shop);
+        entry.setSourceChannel(channel);
+        entry.setEntryMode(mode);
+        entry.setCustomerName(cmd.customerName() != null && !cmd.customerName().isBlank() ? cmd.customerName().trim() : null);
+        entry.setCustomerPhone(cmd.customerPhone() != null && !cmd.customerPhone().isBlank() ? cmd.customerPhone().trim() : null);
+        entry.setIdempotencyKey(cmd.idempotencyKey() != null && !cmd.idempotencyKey().isBlank() ? cmd.idempotencyKey().trim() : null);
+        if (cmd.taxAmount() != null && cmd.taxAmount().compareTo(BigDecimal.ZERO) < 0) {
+            throw new IllegalArgumentException("Tax amount must not be negative");
+        }
+        entry.setTaxAmount(cmd.taxAmount()); // Remains NULL if unknown
+        entry.setStatus("RECORDED");
+        entry.setExpectedSettlementAmount(BigDecimal.ZERO);
+        entry.setActualSettlementAmount(BigDecimal.ZERO);
+        entry.setCreatedByUser(actor);
+
+        BigDecimal gross;
+        BigDecimal discount = nonNull(cmd.discountAmount());
+        if (discount.compareTo(BigDecimal.ZERO) < 0) {
+            throw new IllegalArgumentException("Discount amount must not be negative");
+        }
+
+        if ("QUICK_TOTAL".equals(mode)) {
+            gross = nonNull(cmd.grossAmount());
+            if (gross.compareTo(BigDecimal.ZERO) <= 0) {
+                throw new IllegalArgumentException("Gross amount must be greater than zero");
+            }
+            if (discount.compareTo(gross) > 0) {
+                throw new IllegalArgumentException("Discount cannot exceed gross amount");
+            }
+            entry.setGrossAmount(gross);
+            entry.setDiscountAmount(discount);
+            entry.setNetRevenue(gross.subtract(discount));
+            entry = salesEntryRepository.saveAndFlush(entry);
+        } else {
+            entry.setGrossAmount(BigDecimal.ZERO);
+            entry.setDiscountAmount(BigDecimal.ZERO);
+            entry.setNetRevenue(BigDecimal.ZERO);
+            entry = salesEntryRepository.saveAndFlush(entry);
+
+            BigDecimal totalGross = BigDecimal.ZERO;
+            BigDecimal totalItemDiscount = BigDecimal.ZERO;
+
+            for (PosSaleItemCommand itemCmd : items) {
+                if (itemCmd.quantity() <= 0) {
+                    throw new IllegalArgumentException("Item quantity must be greater than zero");
+                }
+                BigDecimal itemDiscount = nonNull(itemCmd.discountAmount());
+                if (itemDiscount.compareTo(BigDecimal.ZERO) < 0) {
+                    throw new IllegalArgumentException("Item discount must not be negative");
+                }
+
+                Product product = productRepository.findById(itemCmd.productId())
+                        .orElseThrow(() -> new IllegalArgumentException("Product not found: " + itemCmd.productId()));
+                if (!product.getShop().getId().equals(shopId)) {
+                    throw new IllegalArgumentException("Product does not belong to shop: " + itemCmd.productId());
+                }
+
+                BigDecimal baseUnitPrice = nonNull(product.getPrice());
+                String variantName = null;
+                if (itemCmd.variantId() != null) {
+                    ProductVariant variant = productVariantRepository.findById(itemCmd.variantId())
+                            .orElseThrow(() -> new IllegalArgumentException("Variant not found: " + itemCmd.variantId()));
+                    if (!variant.getProduct().getId().equals(product.getId())) {
+                        throw new IllegalArgumentException("Variant does not belong to product: " + itemCmd.variantId());
+                    }
+                    baseUnitPrice = nonNull(variant.getPrice());
+                    variantName = variant.getName();
+                }
+
+                BigDecimal addonsUnitTotal = BigDecimal.ZERO;
+                StringBuilder addonsJson = new StringBuilder("[");
+                if (itemCmd.addonIds() != null && !itemCmd.addonIds().isEmpty()) {
+                    for (int i = 0; i < itemCmd.addonIds().size(); i++) {
+                        Long addonId = itemCmd.addonIds().get(i);
+                        ProductAddon addon = productAddonRepository.findById(addonId)
+                                .orElseThrow(() -> new IllegalArgumentException("Add-on not found: " + addonId));
+                        if (!addon.getProduct().getId().equals(product.getId())) {
+                            throw new IllegalArgumentException("Add-on does not belong to product: " + addonId);
+                        }
+                        BigDecimal addonPrice = nonNull(addon.getPrice());
+                        addonsUnitTotal = addonsUnitTotal.add(addonPrice);
+                        if (i > 0) addonsJson.append(",");
+                        addonsJson.append("{\"name\":\"").append(addon.getName().replace("\"", "\\\""))
+                                .append("\",\"price\":").append(addonPrice).append("}");
+                    }
+                }
+                addonsJson.append("]");
+
+                BigDecimal unitPrice = baseUnitPrice.add(addonsUnitTotal);
+                BigDecimal lineGross = unitPrice.multiply(BigDecimal.valueOf(itemCmd.quantity()));
+                if (itemDiscount.compareTo(lineGross) > 0) {
+                    throw new IllegalArgumentException("Item discount cannot exceed line gross");
+                }
+                BigDecimal lineTotal = lineGross.subtract(itemDiscount);
+
+                SalesEntryItem snapshot = new SalesEntryItem();
+                snapshot.setSalesEntry(entry);
+                snapshot.setShop(shop);
+                snapshot.setProductId(product.getId());
+                snapshot.setVariantId(itemCmd.variantId());
+                snapshot.setProductNameSnapshot(product.getName());
+                snapshot.setVariantNameSnapshot(variantName);
+                snapshot.setAddonsSnapshot(addonsJson.toString());
+                snapshot.setQuantity(itemCmd.quantity());
+                snapshot.setUnitPrice(unitPrice);
+                snapshot.setDiscountAmount(itemDiscount);
+                snapshot.setLineTotal(lineTotal);
+                salesEntryItemRepository.save(snapshot);
+
+                totalGross = totalGross.add(lineGross);
+                totalItemDiscount = totalItemDiscount.add(itemDiscount);
+            }
+
+            BigDecimal combinedDiscount = totalItemDiscount.add(discount);
+            if (combinedDiscount.compareTo(totalGross) > 0) {
+                throw new IllegalArgumentException("Total discount cannot exceed gross amount");
+            }
+            entry.setGrossAmount(totalGross);
+            entry.setDiscountAmount(combinedDiscount);
+            entry.setNetRevenue(totalGross.subtract(combinedDiscount));
+            entry = salesEntryRepository.saveAndFlush(entry);
+        }
+
+        if (cmd.collections() != null) {
+            for (RecordCollectionCommand colCmd : cmd.collections()) {
+                recordManualCollectionInternal(entry, colCmd, actor);
+            }
+        }
+
+        recomputeProjections(entry);
+        return salesEntryRepository.save(entry);
+    }
+
+    @Transactional
+    public SalesEntryCollection recordManualCollection(Long shopId, Long salesEntryId, RecordCollectionCommand cmd, User actor) {
+        SalesEntry entry = salesEntryRepository.findByIdAndShopIdWithLock(salesEntryId, shopId)
+                .orElseThrow(() -> new IllegalArgumentException("Sales entry not found for shop: " + salesEntryId));
+        SalesEntryCollection saved = recordManualCollectionInternal(entry, cmd, actor);
+        salesEntryRepository.save(entry);
+        return saved;
+    }
+
+    private SalesEntryCollection recordManualCollectionInternal(SalesEntry entry, RecordCollectionCommand cmd, User actor) {
+        if (entry.getSourceOrder() != null) {
+            throw new IllegalStateException("Manual collections are only supported for manual POS sales");
+        }
+        if ("VOIDED".equalsIgnoreCase(entry.getStatus()) || "CANCELLED".equalsIgnoreCase(entry.getStatus())) {
+            throw new IllegalStateException("Cannot record collection for a voided or cancelled sale");
+        }
+        if (cmd.idempotencyKey() != null && !cmd.idempotencyKey().isBlank()) {
+            Optional<SalesEntryCollection> existing = salesEntryCollectionRepository
+                    .findByShopIdAndIdempotencyKey(entry.getShop().getId(), cmd.idempotencyKey().trim());
+            if (existing.isPresent()) {
+                return existing.get();
+            }
+        }
+
+        String method = cmd.paymentMethod() != null ? cmd.paymentMethod().trim().toUpperCase() : "";
+        if (!java.util.Set.of("CASH", "UPI", "CARD", "OTHER").contains(method)) {
+            throw new IllegalArgumentException("Unsupported payment method: " + method);
+        }
+
+        BigDecimal amount = nonNull(cmd.amount());
+        if (amount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new IllegalArgumentException("Collection amount must be greater than zero");
+        }
+
+        BigDecimal currentCollected = nonNull(entry.getCollectedAmount());
+        BigDecimal maxCollectable = nonNull(entry.getNetRevenue());
+        if (currentCollected.add(amount).compareTo(maxCollectable) > 0) {
+            throw new IllegalArgumentException("Collection amount exceeds remaining sale balance");
+        }
+
+        SalesEntryCollection col = new SalesEntryCollection();
+        col.setShop(entry.getShop());
+        col.setSalesEntry(entry);
+        col.setPaymentMethod(method);
+        col.setAmount(amount);
+        col.setPaymentReference(cmd.paymentReference());
+        col.setIdempotencyKey(cmd.idempotencyKey() != null && !cmd.idempotencyKey().isBlank() ? cmd.idempotencyKey().trim() : null);
+        col.setRecordedByUser(actor);
+        col = salesEntryCollectionRepository.saveAndFlush(col);
+
+        entry.setCollectedAmount(currentCollected.add(amount));
+        recomputeProjections(entry);
+        return col;
+    }
+
+    private boolean isIdempotentRetryForEntry(Long shopId, Long salesEntryId, String idempotencyKey) {
+        if (idempotencyKey == null || idempotencyKey.isBlank()) {
+            return false;
+        }
+        var existing = adjustmentRepository.findByShopIdAndIdempotencyKey(shopId, idempotencyKey.trim());
+        if (existing.isEmpty()) {
+            return false;
+        }
+        if (!existing.get().getSalesEntry().getId().equals(salesEntryId)) {
+            throw new IllegalArgumentException("Idempotency key already used for a different sales entry");
+        }
+        return true;
+    }
+
+    @Transactional
+    public SalesEntry voidManualPosSale(Long shopId, Long salesEntryId, String reason, String idempotencyKey, User actor) {
+        if (reason == null || reason.isBlank()) {
+            throw new IllegalArgumentException("Void reason is required");
+        }
+        SalesEntry entry = salesEntryRepository.findByIdAndShopIdWithLock(salesEntryId, shopId)
+                .orElseThrow(() -> new IllegalArgumentException("Sales entry not found for shop: " + salesEntryId));
+        if (entry.getSourceOrder() != null) {
+            throw new IllegalStateException("Cannot void an order-linked sales entry via manual POS");
+        }
+        if (isIdempotentRetryForEntry(shopId, salesEntryId, idempotencyKey)) {
+            return entry;
+        }
+        if ("VOIDED".equalsIgnoreCase(entry.getStatus()) || "CANCELLED".equalsIgnoreCase(entry.getStatus())) {
+            throw new IllegalStateException("Sale is already voided or cancelled");
+        }
+
+        SalesLedgerAdjustment adj = new SalesLedgerAdjustment();
+        adj.setShop(entry.getShop());
+        adj.setSalesEntry(entry);
+        adj.setAdjustmentType("VOID");
+        adj.setAmount(nonNull(entry.getCollectedAmount()));
+        String suffix = nonNull(entry.getCollectedAmount()).compareTo(BigDecimal.ZERO) > 0
+                ? " [Collected amount requires refund]"
+                : "";
+        adj.setReason(reason.trim() + suffix);
+        adj.setIdempotencyKey(idempotencyKey != null && !idempotencyKey.isBlank() ? idempotencyKey.trim() : null);
+        adj.setRecordedByUser(actor);
+        adjustmentRepository.save(adj);
+
+        entry.setStatus("VOIDED");
+        entry.setNetRevenue(BigDecimal.ZERO);
+        return salesEntryRepository.save(entry);
+    }
+
+    @Transactional
+    public SalesEntry recordManualRefund(Long shopId, Long salesEntryId, BigDecimal amount, String reason, String idempotencyKey, User actor) {
+        if (reason == null || reason.isBlank()) {
+            throw new IllegalArgumentException("Refund reason is required");
+        }
+        BigDecimal refundAmt = nonNull(amount);
+        if (refundAmt.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new IllegalArgumentException("Refund amount must be greater than zero");
+        }
+        SalesEntry entry = salesEntryRepository.findByIdAndShopIdWithLock(salesEntryId, shopId)
+                .orElseThrow(() -> new IllegalArgumentException("Sales entry not found for shop: " + salesEntryId));
+        if (entry.getSourceOrder() != null) {
+            throw new IllegalStateException("Cannot record manual POS refund on an order-linked sales entry");
+        }
+        if (isIdempotentRetryForEntry(shopId, salesEntryId, idempotencyKey)) {
+            return entry;
+        }
+        if ("VOIDED".equalsIgnoreCase(entry.getStatus()) || "CANCELLED".equalsIgnoreCase(entry.getStatus())) {
+            throw new IllegalStateException("Cannot refund a voided or cancelled sales entry");
+        }
+
+        BigDecimal alreadyRefunded = nonNull(entry.getRefundAmount());
+        BigDecimal collected = nonNull(entry.getCollectedAmount());
+        if (alreadyRefunded.add(refundAmt).compareTo(collected) > 0) {
+            throw new IllegalArgumentException("Refund amount exceeds collected amount");
+        }
+
+        SalesLedgerAdjustment adj = new SalesLedgerAdjustment();
+        adj.setShop(entry.getShop());
+        adj.setSalesEntry(entry);
+        adj.setAdjustmentType("REFUND");
+        adj.setAmount(refundAmt);
+        adj.setReason(reason.trim());
+        adj.setIdempotencyKey(idempotencyKey != null && !idempotencyKey.isBlank() ? idempotencyKey.trim() : null);
+        adj.setRecordedByUser(actor);
+        adjustmentRepository.save(adj);
+
+        entry.setRefundAmount(alreadyRefunded.add(refundAmt));
+        BigDecimal net = nonNull(entry.getGrossAmount())
+                .subtract(nonNull(entry.getDiscountAmount()))
+                .subtract(entry.getRefundAmount());
+        entry.setNetRevenue(net.max(BigDecimal.ZERO));
+        return salesEntryRepository.save(entry);
+    }
+
+    @Transactional
+    public SalesEntry correctManualPosSale(Long shopId, Long salesEntryId, BigDecimal amountDelta, String reason, String idempotencyKey, User actor) {
+        if (reason == null || reason.isBlank()) {
+            throw new IllegalArgumentException("Correction reason is required");
+        }
+        BigDecimal delta = nonNull(amountDelta);
+        if (delta.compareTo(BigDecimal.ZERO) == 0) {
+            throw new IllegalArgumentException("Correction delta must be non-zero");
+        }
+
+        SalesEntry entry = salesEntryRepository.findByIdAndShopIdWithLock(salesEntryId, shopId)
+                .orElseThrow(() -> new IllegalArgumentException("Sales entry not found for shop: " + salesEntryId));
+        if (entry.getSourceOrder() != null) {
+            throw new IllegalStateException("Cannot correct an order-linked sales entry via manual POS");
+        }
+        if (isIdempotentRetryForEntry(shopId, salesEntryId, idempotencyKey)) {
+            return entry;
+        }
+        if ("VOIDED".equalsIgnoreCase(entry.getStatus()) || "CANCELLED".equalsIgnoreCase(entry.getStatus())) {
+            throw new IllegalStateException("Cannot correct a voided or cancelled sales entry");
+        }
+
+        BigDecimal newGross = nonNull(entry.getGrossAmount()).add(delta);
+        BigDecimal newNet = newGross.subtract(nonNull(entry.getDiscountAmount())).subtract(nonNull(entry.getRefundAmount()));
+        if (newGross.compareTo(BigDecimal.ZERO) < 0 || newNet.compareTo(BigDecimal.ZERO) < 0) {
+            throw new IllegalArgumentException("Correction would result in negative gross or net revenue");
+        }
+        if (newGross.compareTo(nonNull(entry.getCollectedAmount())) < 0) {
+            throw new IllegalArgumentException("Correction cannot reduce gross amount below collected amount");
+        }
+
+        SalesLedgerAdjustment adj = new SalesLedgerAdjustment();
+        adj.setShop(entry.getShop());
+        adj.setSalesEntry(entry);
+        adj.setAdjustmentType("CORRECTION");
+        adj.setAmount(delta.abs());
+        String directionPrefix = delta.signum() >= 0 ? "[+" : "[-";
+        adj.setReason(directionPrefix + delta.abs() + "] " + reason.trim());
+        adj.setIdempotencyKey(idempotencyKey != null && !idempotencyKey.isBlank() ? idempotencyKey.trim() : null);
+        adj.setRecordedByUser(actor);
+        adjustmentRepository.save(adj);
+
+        entry.setGrossAmount(newGross);
+        entry.setNetRevenue(newNet);
+        return salesEntryRepository.save(entry);
     }
 }

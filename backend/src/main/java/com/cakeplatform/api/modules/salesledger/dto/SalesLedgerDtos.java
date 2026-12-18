@@ -81,7 +81,8 @@ public final class SalesLedgerDtos {
             BigDecimal customerCollections,
             BigDecimal expectedSettlement,
             BigDecimal actualSettlement,
-            BigDecimal outstandingSettlement
+            BigDecimal outstandingSettlement,
+            BigDecimal overSettledAmount
     ) {}
 
     public record SettlementBatchSummaryDTO(

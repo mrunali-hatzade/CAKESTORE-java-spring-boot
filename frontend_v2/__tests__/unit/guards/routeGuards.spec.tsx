@@ -2,7 +2,7 @@ import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { AuthProvider } from '@/lib/auth/AuthContext';
-import { OwnerAuthGuard } from '@/app/dashboard/owner/layout';
+import { OwnerAuthGuard } from '@/components/auth/OwnerAuthGuard';
 import AdminLayout from '@/app/admin/layout';
 
 const mockPush = vi.fn();

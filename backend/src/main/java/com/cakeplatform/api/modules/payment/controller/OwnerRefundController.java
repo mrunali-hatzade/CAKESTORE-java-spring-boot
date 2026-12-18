@@ -49,7 +49,7 @@ public class OwnerRefundController {
     @GetMapping
     public ResponseEntity<List<OwnerRefundResponse>> getShopRefunds(
             @AuthenticationPrincipal CustomUserDetails userDetails) {
-        Shop shop = shopAccessValidator.getShopByOwnerId(userDetails.getId());
+        Shop shop = shopAccessValidator.validateOrderFulfillmentAccess(userDetails.getId());
         List<OrderRefundRequest> requests = refundRequestRepository.findByShopIdOrderByCreatedAtDescIdDesc(shop.getId());
         return ResponseEntity.ok(requests.stream().map(this::toResponse).collect(Collectors.toList()));
     }
@@ -61,7 +61,7 @@ public class OwnerRefundController {
     public ResponseEntity<List<OwnerRefundResponse>> getOrderRefunds(
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @PathVariable Long orderId) {
-        Shop shop = shopAccessValidator.getShopByOwnerId(userDetails.getId());
+        Shop shop = shopAccessValidator.validateOrderFulfillmentAccess(userDetails.getId());
         Order order = orderRepository.findByIdAndShopId(orderId, shop.getId())
                 .orElseThrow(() -> new IllegalArgumentException("Order not found or unauthorized"));
         List<OrderRefundRequest> requests = refundRequestRepository.findByOrderIdAndShopIdOrderByCreatedAtAscIdAsc(order.getId(), shop.getId());
@@ -76,7 +76,7 @@ public class OwnerRefundController {
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @Valid @RequestBody InitiateRefundRequest request) {
 
-        Shop shop = shopAccessValidator.getShopByOwnerId(userDetails.getId());
+        Shop shop = shopAccessValidator.validateOrderFulfillmentAccess(userDetails.getId());
         User ownerUser = userRepository.findById(userDetails.getId()).orElse(null);
 
         Order order = orderRepository.findByIdAndShopId(request.getOrderId(), shop.getId())
@@ -130,7 +130,7 @@ public class OwnerRefundController {
     public ResponseEntity<OwnerRefundResponse> approveRefund(
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @PathVariable Long refundId) {
-        Shop shop = shopAccessValidator.getShopByOwnerId(userDetails.getId());
+        Shop shop = shopAccessValidator.validateOrderFulfillmentAccess(userDetails.getId());
         User ownerUser = userRepository.findById(userDetails.getId()).orElse(null);
 
         OrderRefundRequest req = refundRequestRepository.findByIdAndShopIdWithLock(refundId, shop.getId())
@@ -155,7 +155,7 @@ public class OwnerRefundController {
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @PathVariable Long refundId,
             @Valid @RequestBody RejectRefundRequest request) {
-        Shop shop = shopAccessValidator.getShopByOwnerId(userDetails.getId());
+        Shop shop = shopAccessValidator.validateOrderFulfillmentAccess(userDetails.getId());
         User ownerUser = userRepository.findById(userDetails.getId()).orElse(null);
 
         OrderRefundRequest req = refundRequestRepository.findByIdAndShopIdWithLock(refundId, shop.getId())
@@ -180,7 +180,7 @@ public class OwnerRefundController {
     public ResponseEntity<OwnerRefundResponse> cancelRefund(
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @PathVariable Long refundId) {
-        Shop shop = shopAccessValidator.getShopByOwnerId(userDetails.getId());
+        Shop shop = shopAccessValidator.validateOrderFulfillmentAccess(userDetails.getId());
 
         OrderRefundRequest req = refundRequestRepository.findByIdAndShopIdWithLock(refundId, shop.getId())
                 .orElseThrow(() -> new IllegalArgumentException("Refund request not found or unauthorized"));
@@ -202,7 +202,7 @@ public class OwnerRefundController {
     public ResponseEntity<OwnerRefundResponse> reconcileRefund(
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @PathVariable Long refundId) {
-        Shop shop = shopAccessValidator.getShopByOwnerId(userDetails.getId());
+        Shop shop = shopAccessValidator.validateOrderFulfillmentAccess(userDetails.getId());
 
         OrderRefundRequest req = refundRequestRepository.findByIdAndShopIdWithLock(refundId, shop.getId())
                 .orElseThrow(() -> new IllegalArgumentException("Refund request not found or unauthorized"));
@@ -302,7 +302,7 @@ public class OwnerRefundController {
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @PathVariable Long refundId,
             @RequestParam(required = false) String externalReference) {
-        Shop shop = shopAccessValidator.getShopByOwnerId(userDetails.getId());
+        Shop shop = shopAccessValidator.validateOrderFulfillmentAccess(userDetails.getId());
         User ownerUser = userRepository.findById(userDetails.getId()).orElse(null);
 
         OrderRefundRequest req = refundRequestRepository.findByIdAndShopIdWithLock(refundId, shop.getId())

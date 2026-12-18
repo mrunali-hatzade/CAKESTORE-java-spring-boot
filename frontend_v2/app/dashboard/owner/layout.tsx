@@ -7,7 +7,7 @@ import {
   LayoutDashboard, Cake, ShoppingBag, Calendar, BarChart3,
   Tag, Users, MessageSquareQuote, Star, Settings, CreditCard,
   LogOut, Store, ExternalLink, Menu, Globe, X, RefreshCw, Images,
-  AlertCircle, Clock, ArrowLeft, Search, RotateCcw, BookOpen,
+  AlertCircle, Clock, ArrowLeft, Search, RotateCcw, BookOpen, Calculator,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { OwnerProvider, useOwner } from '@/context/OwnerContext';
@@ -19,6 +19,7 @@ import OwnerFeedbackModal from '@/components/owner/OwnerFeedbackModal';
 import { OwnerCommandPalette } from '@/components/owner/OwnerCommandPalette';
 import { MessageCircle, Sparkles, ShieldCheck } from 'lucide-react';
 import { UnsavedChangesProvider } from '@/context/UnsavedChangesContext';
+import { OwnerAuthGuard } from '@/components/auth/OwnerAuthGuard';
 function OwnerLayoutContent({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -127,6 +128,7 @@ function OwnerLayoutContent({ children }: { children: ReactNode }) {
     { label: 'Storefront Website', href: '/dashboard/owner/website', icon: Globe },
     { label: 'Analytics', href: '/dashboard/owner/analytics', icon: BarChart3 },
     { label: 'Sales Ledger', href: '/dashboard/owner/sales-ledger', icon: BookOpen },
+    { label: 'Manual POS', href: '/dashboard/owner/pos', icon: Calculator },
     { label: 'Coupons', href: '/dashboard/owner/coupons', icon: Tag },
     { label: 'Customers', href: '/dashboard/owner/customers', icon: Users },
     { label: 'Store Inquiries', href: '/dashboard/owner/inquiries', icon: MessageSquareQuote, count: pendingInquiriesCount },
@@ -649,25 +651,29 @@ function OwnerLayoutContent({ children }: { children: ReactNode }) {
         <main className="flex-1 min-h-0 p-4 sm:p-6 lg:p-8 overflow-y-auto">
           <div className="max-w-7xl mx-auto w-full relative">
             {isDashboardLocked && (
-              <div className="absolute inset-0 z-50 bg-white/80 backdrop-blur-md flex flex-col items-center justify-center rounded-2xl border border-slate-200/60 shadow-2xl p-8 text-center min-h-[60vh] mt-4">
-                <div className="w-20 h-20 bg-rose-50 text-rose-600 rounded-3xl flex items-center justify-center mb-6 shadow-inner">
-                  <ShieldCheck className="w-10 h-10" />
+              <div className="fixed inset-0 lg:left-64 z-40 bg-slate-900/10 backdrop-blur-[1px] flex items-center justify-center p-4 pointer-events-auto">
+                <div className="bg-white/95 rounded-2xl border border-slate-200 shadow-2xl p-6 sm:p-8 max-w-md w-full text-center">
+                  <div className="w-14 h-14 bg-rose-50 text-rose-600 rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-inner">
+                    <ShieldCheck className="w-7 h-7" />
+                  </div>
+                  <h2 className="text-2xl font-bold font-serif text-slate-900 mb-2">
+                    {shop?.status === 'SUSPENDED' ? 'Account Suspended' : 'Unlock Your Bakery Dashboard'}
+                  </h2>
+                  <p className="text-slate-600 mb-6 text-sm leading-relaxed">
+                    {shop?.status === 'SUSPENDED'
+                      ? 'Your bakery account has been suspended by administration. Please contact platform support to resolve this issue.'
+                      : 'Complete your subscription to activate your bakery and unlock orders, products, analytics, and sales ledger tools.'}
+                  </p>
+                  <Link href="/dashboard/owner/subscription">
+                    <Button size="lg" className="w-full bg-brand-plum hover:bg-brand-plum-dark text-white shadow-lg font-medium h-11">
+                      Proceed to Billing &amp; Subscription
+                    </Button>
+                  </Link>
                 </div>
-                <h2 className="text-3xl font-bold font-serif text-slate-900 mb-3">Dashboard Restricted</h2>
-                <p className="text-slate-600 max-w-lg mb-8 text-sm leading-relaxed">
-                  {shop?.status === 'SUSPENDED' 
-                    ? "Your bakery account has been suspended by administration. Please contact platform support to resolve this issue."
-                    : "Your subscription is inactive or has expired. Please process your payment to restore full access and manage your active storefront."}
-                </p>
-                <Link href="/dashboard/owner/subscription">
-                  <Button size="lg" className="bg-brand-plum hover:bg-brand-plum-dark text-white shadow-lg font-medium px-8 h-12">
-                    Proceed to Billing & Subscription
-                  </Button>
-                </Link>
               </div>
             )}
-            
-            <div className={isDashboardLocked ? 'opacity-20 pointer-events-none blur-[4px] select-none transition-all duration-500' : ''}>
+
+            <div className={isDashboardLocked ? 'opacity-55 grayscale pointer-events-none select-none transition-all duration-500' : ''}>
               {children}
             </div>
           </div>
@@ -684,38 +690,6 @@ function OwnerLayoutContent({ children }: { children: ReactNode }) {
       />
     </div>
   );
-}
-
-export function OwnerAuthGuard({ children }: { children: ReactNode }) {
-  const pathname = usePathname();
-  const router = useRouter();
-  const { user, isAuthenticated, isLoading } = useAuth();
-
-  const isOwner =
-    user?.role === 'ROLE_SHOP_OWNER' ||
-    (user?.role as unknown as string) === 'SHOP_OWNER';
-
-  useEffect(() => {
-    if (!isLoading) {
-      if (!isAuthenticated || !isOwner) {
-        router.push(`/login?redirect=${encodeURIComponent(pathname)}`);
-      }
-    }
-  }, [isLoading, isAuthenticated, isOwner, router, pathname]);
-
-  if (isLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-brand-cream-light text-brand-plum">
-        <div className="w-8 h-8 border-2 border-brand-plum border-t-transparent rounded-full animate-spin" />
-      </div>
-    );
-  }
-
-  if (!isAuthenticated || !isOwner) {
-    return null;
-  }
-
-  return <>{children}</>;
 }
 
 export default function OwnerLayout({ children }: { children: ReactNode }) {

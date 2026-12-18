@@ -62,4 +62,27 @@ public interface SalesEntryRepository extends JpaRepository<SalesEntry, Long> {
             @Param("fromDate") Instant fromDate,
             @Param("toDate") Instant toDate
     );
+
+    @Query("""
+            SELECT s FROM SalesEntry s
+            WHERE s.shop.id = :shopId
+              AND s.sourceOrder IS NULL
+              AND s.sourceChannel IN ('WALK_IN', 'WHATSAPP', 'PHONE')
+              AND (:channel IS NULL OR s.sourceChannel = :channel)
+              AND (:status IS NULL OR s.status = :status)
+              AND s.saleDate >= :fromDate
+              AND s.saleDate <= :toDate
+              AND (:search = '' OR LOWER(COALESCE(s.externalReference, '')) LIKE LOWER(CONCAT('%', :search, '%'))
+                   OR LOWER(COALESCE(s.customerName, '')) LIKE LOWER(CONCAT('%', :search, '%'))
+                   OR LOWER(COALESCE(s.customerPhone, '')) LIKE LOWER(CONCAT('%', :search, '%')))
+            """)
+    Page<SalesEntry> searchPosByShopId(
+            @Param("shopId") Long shopId,
+            @Param("channel") String channel,
+            @Param("status") String status,
+            @Param("fromDate") Instant fromDate,
+            @Param("toDate") Instant toDate,
+            @Param("search") String search,
+            Pageable pageable
+    );
 }

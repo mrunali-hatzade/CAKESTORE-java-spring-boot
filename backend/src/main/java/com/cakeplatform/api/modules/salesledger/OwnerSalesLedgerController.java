@@ -76,7 +76,7 @@ public class OwnerSalesLedgerController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "'from' date must not be after 'to' date");
         }
 
-        Shop shop = shopAccessValidator.validateDashboardAccess(userDetails.getId());
+        Shop shop = shopAccessValidator.getValidShopForOwner(userDetails.getId());
         Pageable pageable = PageRequest.of(page, size, Sort.by(direction, sortBy));
 
         Page<SalesEntry> entries = salesEntryRepository.searchByShopId(
@@ -97,7 +97,7 @@ public class OwnerSalesLedgerController {
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @PathVariable Long id
     ) {
-        Shop shop = shopAccessValidator.validateDashboardAccess(userDetails.getId());
+        Shop shop = shopAccessValidator.getValidShopForOwner(userDetails.getId());
         SalesEntry entry = salesEntryRepository.findByIdAndShopId(id, shop.getId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Sales entry not found"));
 
@@ -167,7 +167,7 @@ public class OwnerSalesLedgerController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "'from' date must not be after 'to' date");
         }
 
-        Shop shop = shopAccessValidator.validateDashboardAccess(userDetails.getId());
+        Shop shop = shopAccessValidator.getValidShopForOwner(userDetails.getId());
         List<SalesEntry> entries = salesEntryRepository.findAllForSummary(
                 shop.getId(),
                 blankToNull(channel),
@@ -207,6 +207,7 @@ public class OwnerSalesLedgerController {
         }
 
         BigDecimal outstanding = expectedSettlement.subtract(actualSettlement).max(BigDecimal.ZERO);
+        BigDecimal overSettled = actualSettlement.subtract(expectedSettlement).max(BigDecimal.ZERO);
 
         return ResponseEntity.ok(new SalesLedgerSummaryDTO(
                 entries.size(),
@@ -222,7 +223,8 @@ public class OwnerSalesLedgerController {
                 collections,
                 expectedSettlement,
                 actualSettlement,
-                outstanding
+                outstanding,
+                overSettled
         ));
     }
 
@@ -230,7 +232,7 @@ public class OwnerSalesLedgerController {
     public ResponseEntity<List<ChannelOptionDTO>> getSupportedChannels(
             @AuthenticationPrincipal CustomUserDetails userDetails
     ) {
-        shopAccessValidator.validateDashboardAccess(userDetails.getId());
+        shopAccessValidator.getValidShopForOwner(userDetails.getId());
         return ResponseEntity.ok(List.of(
                 new ChannelOptionDTO("CAKESTORE_ONLINE", "CakeStore Online"),
                 new ChannelOptionDTO("CAKESTORE_COD", "CakeStore Cash on Delivery")
@@ -246,7 +248,7 @@ public class OwnerSalesLedgerController {
         if (page < 0 || size < 1 || size > 100) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid pagination parameters");
         }
-        Shop shop = shopAccessValidator.validateDashboardAccess(userDetails.getId());
+        Shop shop = shopAccessValidator.getValidShopForOwner(userDetails.getId());
         Page<SalesSettlementBatch> batches = settlementBatchRepository
                 .findByShopIdOrderByPayoutDateDescIdDesc(shop.getId(), PageRequest.of(page, size));
 
@@ -258,7 +260,7 @@ public class OwnerSalesLedgerController {
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @PathVariable Long id
     ) {
-        Shop shop = shopAccessValidator.validateDashboardAccess(userDetails.getId());
+        Shop shop = shopAccessValidator.getValidShopForOwner(userDetails.getId());
         SalesSettlementBatch batch = settlementBatchRepository.findByIdAndShopId(id, shop.getId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Settlement batch not found"));
 
@@ -281,7 +283,7 @@ public class OwnerSalesLedgerController {
     public ResponseEntity<ReconcileOrdersResponseDTO> reconcileOrders(
             @AuthenticationPrincipal CustomUserDetails userDetails
     ) {
-        Shop shop = shopAccessValidator.validateDashboardAccess(userDetails.getId());
+        Shop shop = shopAccessValidator.getValidShopForOwner(userDetails.getId());
         List<Order> orders = orderRepository.findByShopIdOrderByCreatedAtDesc(shop.getId());
 
         int processed = 0;

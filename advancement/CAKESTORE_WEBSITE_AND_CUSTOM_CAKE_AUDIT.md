@@ -3,8 +3,6 @@
 **Repository:** `D:\PROJECTS\CAKE SAAs1` (branch `development`)  
 **Scope:** Strictly read-only inspection of Bakery Website Management (`/dashboard/owner/website`) and Custom Cake Management (`/dashboard/owner/custom-cakes`).
 
----
-
 ## MODULE A — Bakery Website Management
 
 ### Capability Matrix

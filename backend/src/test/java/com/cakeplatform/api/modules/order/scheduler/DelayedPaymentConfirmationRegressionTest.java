@@ -296,13 +296,14 @@ public class DelayedPaymentConfirmationRegressionTest {
         String eventId = "evt_idem_" + System.currentTimeMillis();
         String transactionId = "pay_idem_" + System.currentTimeMillis();
 
+        String uniqueRazorpayOrderId = "order_idem_" + java.util.UUID.randomUUID();
         Map<String, Object> payload = Map.of(
                 "event", "payment.captured",
                 "payload", Map.of(
                         "payment", Map.of(
                                 "entity", Map.of(
                                         "id", transactionId,
-                                        "order_id", "order_idem_1",
+                                        "order_id", uniqueRazorpayOrderId,
                                         "amount", 75000,
                                         "currency", "INR",
                                         "notes", Map.of("internal_order_number", order.getOrderNumber())
