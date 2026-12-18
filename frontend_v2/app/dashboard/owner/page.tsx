@@ -21,6 +21,7 @@ import { DeliverySlot } from '@/types/deliverySlot';
 import { DailyOperationsSummary, DailyFulfillmentItem } from '@/types/operations';
 import { DailyOperationsToolbar } from '@/components/dashboard/DailyOperationsToolbar';
 import { DailyKpiGrid } from '@/components/dashboard/DailyKpiGrid';
+import { UnifiedDailySalesSection } from '@/components/dashboard/UnifiedDailySalesSection';
 import { DailyFulfillmentList } from '@/components/dashboard/DailyFulfillmentList';
 import { useOwner } from '@/context/OwnerContext';
 import OwnerGreeting from '@/components/OwnerGreeting';
@@ -355,6 +356,8 @@ export default function OwnerOverviewPage() {
               summary={dailySummary}
               isLoading={isOperationsLoading}
             />
+
+            <UnifiedDailySalesSection />
 
             <DailyFulfillmentList
               items={fulfillmentItems}
