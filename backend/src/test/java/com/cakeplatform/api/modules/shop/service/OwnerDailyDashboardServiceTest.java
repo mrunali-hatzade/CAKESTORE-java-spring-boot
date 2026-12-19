@@ -25,7 +25,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 
@@ -44,6 +46,9 @@ class OwnerDailyDashboardServiceTest {
 
     @Autowired
     private UserRepository userRepository;
+
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager entityManager;
 
     @Autowired
     private ShopRepository shopRepository;
@@ -229,5 +234,119 @@ class OwnerDailyDashboardServiceTest {
         DailyDashboardResponse res = dailyDashboardService.getDailyDashboard(expired.getOwner().getId(), today, today);
         assertEquals(0, new BigDecimal("500.00").compareTo(res.pendingReconciliationGatewayAmount()));
         assertEquals(0, new BigDecimal("100.00").compareTo(res.overRefundDiscrepancyAmount()));
+    }
+
+    @Test
+    @DisplayName("M3 TZ: UTC-persisted orders near midnight and crossing UTC/local calendar days respect shop timezone (IST & America/New_York)")
+    void timezoneBoundary_reconciliationAndDashboardAgree() {
+        assertEquals(ZoneOffset.UTC, ZoneId.systemDefault().getRules().getOffset(Instant.now()),
+                "Application JVM must be pinned to canonical UTC");
+
+        LocalDate day = LocalDate.of(2026, 12, 18);
+
+        // --- Shop in Asia/Kolkata (UTC+05:30) ---
+        Shop istShop = createShop("ISTTZ", "Asia/Kolkata");
+        ZoneId ist = ZoneId.of("Asia/Kolkata");
+
+        // 22:55:00 IST on Dec 18 == 17:25:00 UTC on Dec 18 (reconciled)
+        Instant ist2255 = day.atTime(22, 55, 0).atZone(ist).toInstant();
+        Order o2255 = createOrder(istShop, "ONLINE_PAYMENT", "CONFIRMED", "PAID",
+                new BigDecimal("1000.00"), BigDecimal.ZERO, BigDecimal.ZERO);
+        o2255.setCreatedAt(LocalDateTime.ofInstant(ist2255, ZoneOffset.UTC));
+        SalesEntry s2255 = salesLedgerService.reconcileOrder(istShop.getId(), o2255.getId(), istShop.getOwner());
+        assertEquals(ist2255, s2255.getSaleDate());
+
+        // Idempotent re-reconciliation must keep the exact same saleDate and entry ID
+        SalesEntry s2255Retry = salesLedgerService.reconcileOrder(istShop.getId(), o2255.getId(), istShop.getOwner());
+        assertEquals(s2255.getId(), s2255Retry.getId());
+        assertEquals(s2255.getSaleDate(), s2255Retry.getSaleDate());
+
+        // 23:59:59 IST on Dec 18 == 18:29:59 UTC on Dec 18 (unreconciled COD)
+        Instant ist2359 = day.atTime(23, 59, 59).atZone(ist).toInstant();
+        Order o2359 = createOrder(istShop, "COD", "CONFIRMED", "PENDING",
+                new BigDecimal("400.00"), BigDecimal.ZERO, BigDecimal.ZERO);
+        o2359.setCreatedAt(LocalDateTime.ofInstant(ist2359, ZoneOffset.UTC));
+
+        // 00:00:01 IST on Dec 19 == 18:30:01 UTC on Dec 18 (same UTC day, NEXT IST business day; reconciled)
+        Instant ist0000 = day.plusDays(1).atTime(0, 0, 1).atZone(ist).toInstant();
+        Order o0000 = createOrder(istShop, "COD", "CONFIRMED", "PENDING",
+                new BigDecimal("250.00"), BigDecimal.ZERO, BigDecimal.ZERO);
+        o0000.setCreatedAt(LocalDateTime.ofInstant(ist0000, ZoneOffset.UTC));
+        SalesEntry s0000 = salesLedgerService.reconcileOrder(istShop.getId(), o0000.getId(), istShop.getOwner());
+        assertEquals(ist0000, s0000.getSaleDate());
+
+        // 02:00:00 IST on Dec 19 == 20:30:00 UTC on Dec 18 (same UTC day, NEXT IST business day; unreconciled COD)
+        Instant ist0200 = day.plusDays(1).atTime(2, 0, 0).atZone(ist).toInstant();
+        Order o0200 = createOrder(istShop, "COD", "CONFIRMED", "PENDING",
+                new BigDecimal("150.00"), BigDecimal.ZERO, BigDecimal.ZERO);
+        o0200.setCreatedAt(LocalDateTime.ofInstant(ist0200, ZoneOffset.UTC));
+
+        DailyDashboardResponse istToday = dailyDashboardService.getDailyDashboard(istShop.getOwner().getId(), day, day);
+        assertEquals(2L, istToday.activeTransactionCount());
+        assertEquals(0, new BigDecimal("1400.00").compareTo(istToday.productGrossSales()));
+
+        DailyDashboardResponse istTomorrow = dailyDashboardService.getDailyDashboard(istShop.getOwner().getId(), day.plusDays(1), day.plusDays(1));
+        assertEquals(2L, istTomorrow.activeTransactionCount());
+        assertEquals(0, new BigDecimal("400.00").compareTo(istTomorrow.productGrossSales()));
+
+        // --- Shop in America/New_York (UTC-05:00 in Dec) ---
+        Shop nyShop = createShop("NYTZ", "America/New_York");
+        ZoneId ny = ZoneId.of("America/New_York");
+
+        // 22:55:00 EST on Dec 18 == 03:55:00 UTC on Dec 19 (NEXT UTC day, same EST business day; reconciled)
+        Instant ny2255 = day.atTime(22, 55, 0).atZone(ny).toInstant();
+        Order oNyLate = createOrder(nyShop, "ONLINE_PAYMENT", "CONFIRMED", "PAID",
+                new BigDecimal("800.00"), BigDecimal.ZERO, BigDecimal.ZERO);
+        oNyLate.setCreatedAt(LocalDateTime.ofInstant(ny2255, ZoneOffset.UTC));
+        SalesEntry sNyLate = salesLedgerService.reconcileOrder(nyShop.getId(), oNyLate.getId(), nyShop.getOwner());
+        assertEquals(ny2255, sNyLate.getSaleDate());
+
+        // 23:59:59 EST on Dec 18 == 04:59:59 UTC on Dec 19 (NEXT UTC day, same EST business day; unreconciled COD)
+        Instant ny2359 = day.atTime(23, 59, 59).atZone(ny).toInstant();
+        Order oNy2359 = createOrder(nyShop, "COD", "CONFIRMED", "PENDING",
+                new BigDecimal("300.00"), BigDecimal.ZERO, BigDecimal.ZERO);
+        oNy2359.setCreatedAt(LocalDateTime.ofInstant(ny2359, ZoneOffset.UTC));
+
+        // 00:00:01 EST on Dec 19 == 05:00:01 UTC on Dec 19 (NEXT EST business day; reconciled)
+        Instant ny0000 = day.plusDays(1).atTime(0, 0, 1).atZone(ny).toInstant();
+        Order oNyNext = createOrder(nyShop, "COD", "CONFIRMED", "PENDING",
+                new BigDecimal("200.00"), BigDecimal.ZERO, BigDecimal.ZERO);
+        oNyNext.setCreatedAt(LocalDateTime.ofInstant(ny0000, ZoneOffset.UTC));
+        SalesEntry sNyNext = salesLedgerService.reconcileOrder(nyShop.getId(), oNyNext.getId(), nyShop.getOwner());
+        assertEquals(ny0000, sNyNext.getSaleDate());
+
+        DailyDashboardResponse nyToday = dailyDashboardService.getDailyDashboard(nyShop.getOwner().getId(), day, day);
+        assertEquals(2L, nyToday.activeTransactionCount());
+        assertEquals(0, new BigDecimal("1100.00").compareTo(nyToday.productGrossSales()));
+
+        DailyDashboardResponse nyTomorrow = dailyDashboardService.getDailyDashboard(nyShop.getOwner().getId(), day.plusDays(1), day.plusDays(1));
+        assertEquals(1L, nyTomorrow.activeTransactionCount());
+        assertEquals(0, new BigDecimal("200.00").compareTo(nyTomorrow.productGrossSales()));
+    }
+
+    @Test
+    @DisplayName("M3 TZ: Hibernate @CreationTimestamp persists UTC wall-clock time and reconciles cleanly")
+    void hibernateCreationTimestamp_persistsInUtcAndReconcilesToShopDay() {
+        Shop shop = createShop("UTCPERSIST", "America/New_York");
+        Instant before = Instant.now().minusSeconds(2);
+        Order persisted = createOrder(shop, "ONLINE_PAYMENT", "CONFIRMED", "PAID",
+                new BigDecimal("500.00"), BigDecimal.ZERO, BigDecimal.ZERO);
+        orderRepository.flush();
+        entityManager.clear();
+        Order reloaded = orderRepository.findById(persisted.getId()).orElseThrow();
+        Instant after = Instant.now().plusSeconds(2);
+
+        assertNotNull(reloaded.getCreatedAt());
+        Instant persistedAsUtc = reloaded.getCreatedAt().toInstant(ZoneOffset.UTC);
+        assertFalse(persistedAsUtc.isBefore(before), "Order.createdAt must be generated and reloaded in UTC");
+        assertFalse(persistedAsUtc.isAfter(after), "Order.createdAt must be generated and reloaded in UTC");
+
+        SalesEntry entry = salesLedgerService.reconcileOrder(shop.getId(), reloaded.getId(), shop.getOwner());
+        assertEquals(persistedAsUtc, entry.getSaleDate());
+
+        LocalDate nyToday = LocalDate.now(ZoneId.of("America/New_York"));
+        DailyDashboardResponse res = dailyDashboardService.getDailyDashboard(shop.getOwner().getId(), nyToday, nyToday);
+        assertEquals(1L, res.activeTransactionCount());
+        assertEquals(0, new BigDecimal("500.00").compareTo(res.productGrossSales()));
     }
 }

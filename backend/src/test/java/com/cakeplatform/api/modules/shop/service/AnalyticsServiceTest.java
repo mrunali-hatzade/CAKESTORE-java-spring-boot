@@ -18,8 +18,11 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
 import java.time.DayOfWeek;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.format.TextStyle;
 import java.util.*;
 
@@ -261,5 +264,81 @@ public class AnalyticsServiceTest {
         Map<String, Integer> topProductsB = (Map<String, Integer>) resultB.get("topSellingProducts");
         assertTrue(topProductsB.containsKey("Red Velvet Supreme"));
         assertFalse(topProductsB.containsKey("Belgian Chocolate Truffle"), "Shop B must NEVER see Shop A products");
+    }
+
+    @Test
+    @DisplayName("M3 TZ: AnalyticsService uses shop timezone and converts start boundary to UTC for Order.createdAt")
+    void testShopTimezoneBoundariesAndUtcConversion() {
+        // --- Shop A in Asia/Kolkata (UTC+05:30) ---
+        shopA.setTimezone("Asia/Kolkata");
+        ZoneId ist = ZoneId.of("Asia/Kolkata");
+        LocalDate istToday = LocalDate.now(ist);
+        LocalDate istStart = istToday.minusDays(6);
+        LocalDateTime expectedIstStartUtc = LocalDateTime.ofInstant(istStart.atStartOfDay(ist).toInstant(), ZoneOffset.UTC);
+
+        // Order at 00:05 IST today == 18:35 UTC yesterday (must map to istToday)
+        Order istEarlyToday = new Order();
+        istEarlyToday.setTotalAmount(new BigDecimal("450.00"));
+        istEarlyToday.setCreatedAt(LocalDateTime.ofInstant(istToday.atTime(0, 5).atZone(ist).toInstant(), ZoneOffset.UTC));
+
+        // Order at 23:55 IST yesterday == 18:25 UTC yesterday (must map to istToday.minusDays(1))
+        Order istLateYesterday = new Order();
+        istLateYesterday.setTotalAmount(new BigDecimal("300.00"));
+        istLateYesterday.setCreatedAt(LocalDateTime.ofInstant(istToday.minusDays(1).atTime(23, 55).atZone(ist).toInstant(), ZoneOffset.UTC));
+
+        // Order before 7d window (istStart - 1 day at 23:50 IST) -> excluded by dateLookup
+        Order istBeforeWindow = new Order();
+        istBeforeWindow.setTotalAmount(new BigDecimal("999.00"));
+        istBeforeWindow.setCreatedAt(LocalDateTime.ofInstant(istStart.minusDays(1).atTime(23, 50).atZone(ist).toInstant(), ZoneOffset.UTC));
+
+        when(shopAccessValidator.getValidShopForOwner(1L)).thenReturn(shopA);
+        when(orderRepository.countVisibleOrdersByShopId(101L)).thenReturn(3L);
+        when(orderRepository.sumGrossSalesByShopId(101L)).thenReturn(new BigDecimal("1749.00"));
+        when(orderRepository.findRecentValidOrders(eq(101L), any(LocalDateTime.class)))
+                .thenReturn(List.of(istEarlyToday, istLateYesterday, istBeforeWindow));
+        when(orderRepository.findTopSellingProductsWithRevenueByShopId(eq(101L), any(PageRequest.class)))
+                .thenReturn(Collections.emptyList());
+
+        Map<String, Object> istRes = analyticsService.getDashboardAnalytics(1L, "7d");
+        verify(orderRepository).findRecentValidOrders(101L, expectedIstStartUtc);
+        assertEquals(0, new BigDecimal("750.00").compareTo((BigDecimal) istRes.get("periodRevenue")));
+        assertEquals(2, istRes.get("periodOrders"));
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> istDaily = (List<Map<String, Object>>) istRes.get("dailyData");
+        Map<String, Object> istTodayPoint = istDaily.stream()
+                .filter(p -> istToday.toString().equals(p.get("date"))).findFirst().orElseThrow();
+        Map<String, Object> istYestPoint = istDaily.stream()
+                .filter(p -> istToday.minusDays(1).toString().equals(p.get("date"))).findFirst().orElseThrow();
+        assertEquals(0, new BigDecimal("450.00").compareTo((BigDecimal) istTodayPoint.get("revenue")));
+        assertEquals(0, new BigDecimal("300.00").compareTo((BigDecimal) istYestPoint.get("revenue")));
+
+        // --- Shop B in America/New_York (UTC-05:00) ---
+        shopB.setTimezone("America/New_York");
+        ZoneId ny = ZoneId.of("America/New_York");
+        LocalDate nyToday = LocalDate.now(ny);
+        LocalDate nyStart = nyToday.minusDays(6);
+        LocalDateTime expectedNyStartUtc = LocalDateTime.ofInstant(nyStart.atStartOfDay(ny).toInstant(), ZoneOffset.UTC);
+
+        // Order at 23:30 EST yesterday == 04:30 UTC today (must map to nyToday.minusDays(1))
+        Order nyLateYesterday = new Order();
+        nyLateYesterday.setTotalAmount(new BigDecimal("600.00"));
+        nyLateYesterday.setCreatedAt(LocalDateTime.ofInstant(nyToday.minusDays(1).atTime(23, 30).atZone(ny).toInstant(), ZoneOffset.UTC));
+
+        when(shopAccessValidator.getValidShopForOwner(2L)).thenReturn(shopB);
+        when(orderRepository.countVisibleOrdersByShopId(202L)).thenReturn(1L);
+        when(orderRepository.sumGrossSalesByShopId(202L)).thenReturn(new BigDecimal("600.00"));
+        when(orderRepository.findRecentValidOrders(eq(202L), any(LocalDateTime.class)))
+                .thenReturn(List.of(nyLateYesterday));
+        when(orderRepository.findTopSellingProductsWithRevenueByShopId(eq(202L), any(PageRequest.class)))
+                .thenReturn(Collections.emptyList());
+
+        Map<String, Object> nyRes = analyticsService.getDashboardAnalytics(2L, "7d");
+        verify(orderRepository).findRecentValidOrders(202L, expectedNyStartUtc);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> nyDaily = (List<Map<String, Object>>) nyRes.get("dailyData");
+        Map<String, Object> nyYestPoint = nyDaily.stream()
+                .filter(p -> nyToday.minusDays(1).toString().equals(p.get("date"))).findFirst().orElseThrow();
+        assertEquals(0, new BigDecimal("600.00").compareTo((BigDecimal) nyYestPoint.get("revenue")));
     }
 }

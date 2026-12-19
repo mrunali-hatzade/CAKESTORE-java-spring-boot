@@ -268,4 +268,61 @@ public class CustomerStorefrontServiceTest {
         assertEquals("https://example.com/base.jpg", savedOrder.getItems().get(0).getProductImageUrl());
         assertEquals(0, BigDecimal.valueOf(25.00).compareTo(savedOrder.getItems().get(0).getOriginalPrice()));
     }
+
+    @Test
+    void testPlaceGuestOrder_DeliveryDateValidatedInShopTimezoneAroundMidnight() {
+        when(shopRepository.findById(1L)).thenReturn(Optional.of(mockShop));
+        when(productRepository.findByIdAndShopId(100L, 1L)).thenReturn(Optional.of(mockProduct));
+        when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
+
+        StorefrontOrderItem item = new StorefrontOrderItem();
+        item.setProductId(100L);
+        item.setQuantity(1);
+
+        // 1. Asia/Kolkata at 2026-12-18T20:00:00Z == 2026-12-19 01:30 IST
+        // 2026-12-18 is still "today" in UTC, but is "yesterday" in IST -> must reject
+        mockShop.setTimezone("Asia/Kolkata");
+        storefrontService.setClock(java.time.Clock.fixed(
+                java.time.Instant.parse("2026-12-18T20:00:00Z"), java.time.ZoneOffset.UTC));
+
+        GuestOrderRequest istPastReq = new GuestOrderRequest();
+        istPastReq.setCustomerName("IST User");
+        istPastReq.setCustomerPhone("+919876543210");
+        istPastReq.setPaymentMethod("COD");
+        istPastReq.setDeliveryAddress("Bengaluru");
+        istPastReq.setDeliveryDate(LocalDate.of(2026, 12, 18));
+        istPastReq.setDeliverySlotId(10L);
+        istPastReq.setItems(List.of(item));
+
+        IllegalArgumentException istEx = assertThrows(IllegalArgumentException.class,
+                () -> storefrontService.placeGuestOrder(1L, istPastReq));
+        assertEquals("Delivery date cannot be in the past", istEx.getMessage());
+
+        // Same-day in IST (2026-12-19) must succeed
+        istPastReq.setDeliveryDate(LocalDate.of(2026, 12, 19));
+        assertNotNull(storefrontService.placeGuestOrder(1L, istPastReq));
+
+        // 2. America/New_York at 2026-12-19T03:00:00Z == 2026-12-18 22:00 EST
+        // 2026-12-18 is "yesterday" in UTC, but is still "today" in EST -> must succeed
+        mockShop.setTimezone("America/New_York");
+        storefrontService.setClock(java.time.Clock.fixed(
+                java.time.Instant.parse("2026-12-19T03:00:00Z"), java.time.ZoneOffset.UTC));
+
+        GuestOrderRequest nySameDayReq = new GuestOrderRequest();
+        nySameDayReq.setCustomerName("NY User");
+        nySameDayReq.setCustomerPhone("+12125550199");
+        nySameDayReq.setPaymentMethod("COD");
+        nySameDayReq.setDeliveryAddress("New York");
+        nySameDayReq.setDeliveryDate(LocalDate.of(2026, 12, 18));
+        nySameDayReq.setDeliverySlotId(10L);
+        nySameDayReq.setItems(List.of(item));
+
+        assertNotNull(storefrontService.placeGuestOrder(1L, nySameDayReq));
+
+        // 2026-12-17 is yesterday in EST -> must reject
+        nySameDayReq.setDeliveryDate(LocalDate.of(2026, 12, 17));
+        IllegalArgumentException nyEx = assertThrows(IllegalArgumentException.class,
+                () -> storefrontService.placeGuestOrder(1L, nySameDayReq));
+        assertEquals("Delivery date cannot be in the past", nyEx.getMessage());
+    }
 }

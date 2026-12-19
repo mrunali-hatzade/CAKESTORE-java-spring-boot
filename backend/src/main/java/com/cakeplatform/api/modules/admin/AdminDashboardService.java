@@ -225,8 +225,9 @@ public class AdminDashboardService {
         DashboardStatsResponse stats = new DashboardStatsResponse();
         
         ZoneId zone = getOperationalZone();
-        LocalDateTime startOfDay = LocalDate.now(zone).atStartOfDay();
-        LocalDateTime startOfMonth = LocalDate.now(zone).withDayOfMonth(1).atStartOfDay();
+        LocalDate today = LocalDate.now(zone);
+        java.time.Instant startOfDayInstant = today.atStartOfDay(zone).toInstant();
+        java.time.Instant endOfDayInstant = today.plusDays(1).atStartOfDay(zone).toInstant().minusNanos(1);
 
         stats.setStartDate(startDate);
         stats.setEndDate(endDate);
@@ -256,9 +257,9 @@ public class AdminDashboardService {
         stats.setSuspendedSubscribedBakeries(subscriptionRepository.countUniqueShopsByStatusExcludingActive(SubscriptionStatus.SUSPENDED));
         stats.setCancelledSubscribedBakeries(subscriptionRepository.countUniqueShopsByStatusExcludingActive(SubscriptionStatus.CANCELLED));
 
-        // 2. Daily Counters (Always reflect today in the operational timezone)
-        LocalDateTime todayStart = startOfDay;
-        LocalDateTime todayEnd = startOfDay.plusDays(1).minusNanos(1);
+        // 2. Daily Counters (Always reflect today in the operational timezone, queried in UTC)
+        LocalDateTime todayStart = LocalDateTime.ofInstant(startOfDayInstant, java.time.ZoneOffset.UTC);
+        LocalDateTime todayEnd = LocalDateTime.ofInstant(endOfDayInstant, java.time.ZoneOffset.UTC);
         stats.setTodayRegistrations(userRepository.countByCreatedAtBetween(todayStart, todayEnd));
         stats.setTodayPayments(paymentRepository.countCompletedPaymentsBetween(todayStart, todayEnd));
 
@@ -282,14 +283,14 @@ public class AdminDashboardService {
             LocalDateTime periodStart;
             LocalDateTime periodEnd;
             if (startDate != null && endDate != null) {
-                periodStart = startDate.atStartOfDay(zone).toLocalDateTime();
-                periodEnd = endDate.atTime(23, 59, 59, 999999999).atZone(zone).toLocalDateTime();
+                periodStart = LocalDateTime.ofInstant(startDate.atStartOfDay(zone).toInstant(), java.time.ZoneOffset.UTC);
+                periodEnd = LocalDateTime.ofInstant(endDate.plusDays(1).atStartOfDay(zone).toInstant().minusNanos(1), java.time.ZoneOffset.UTC);
             } else if (startDate != null) {
-                periodStart = startDate.atStartOfDay(zone).toLocalDateTime();
-                periodEnd = LocalDate.now(zone).atTime(23, 59, 59, 999999999).atZone(zone).toLocalDateTime();
+                periodStart = LocalDateTime.ofInstant(startDate.atStartOfDay(zone).toInstant(), java.time.ZoneOffset.UTC);
+                periodEnd = LocalDateTime.ofInstant(today.plusDays(1).atStartOfDay(zone).toInstant().minusNanos(1), java.time.ZoneOffset.UTC);
             } else {
                 periodStart = LocalDate.of(2020, 1, 1).atStartOfDay();
-                periodEnd = endDate.atTime(23, 59, 59, 999999999).atZone(zone).toLocalDateTime();
+                periodEnd = LocalDateTime.ofInstant(endDate.plusDays(1).atStartOfDay(zone).toInstant().minusNanos(1), java.time.ZoneOffset.UTC);
             }
 
             BigDecimal querySubRev = paymentRepository.getRevenueBetween(periodStart, periodEnd);
@@ -436,12 +437,16 @@ public class AdminDashboardService {
             if (totalRev == null) {
                 totalRev = BigDecimal.ZERO;
             }
-            List<com.cakeplatform.api.modules.order.Order> recentOrders = orderRepository.findRecentRealizedOrders(shopId, startOfMonth);
+            LocalDateTime startOfMonthUtc = LocalDateTime.ofInstant(
+                    startOfMonth.atZone(zone).toInstant(), java.time.ZoneOffset.UTC);
+            LocalDateTime startOfWeekUtc = LocalDateTime.ofInstant(
+                    startOfWeek.atZone(zone).toInstant(), java.time.ZoneOffset.UTC);
+            List<com.cakeplatform.api.modules.order.Order> recentOrders = orderRepository.findRecentRealizedOrders(shopId, startOfMonthUtc);
             if (recentOrders != null) {
                 for (com.cakeplatform.api.modules.order.Order o : recentOrders) {
                     if (o.getTotalAmount() != null) {
                         monthlyRev = monthlyRev.add(o.getTotalAmount());
-                        if (o.getCreatedAt() != null && !o.getCreatedAt().isBefore(startOfWeek)) {
+                        if (o.getCreatedAt() != null && !o.getCreatedAt().isBefore(startOfWeekUtc)) {
                             weeklyRev = weeklyRev.add(o.getTotalAmount());
                         }
                     }

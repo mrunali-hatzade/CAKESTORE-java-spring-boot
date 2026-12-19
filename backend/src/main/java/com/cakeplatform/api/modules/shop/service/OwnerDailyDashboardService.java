@@ -30,6 +30,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -73,8 +74,9 @@ public class OwnerDailyDashboardService {
 
         Instant startInstant = effectiveFrom.atStartOfDay(zone).toInstant();
         Instant endInstant = effectiveTo.plusDays(1).atStartOfDay(zone).toInstant();
-        LocalDateTime startLocal = effectiveFrom.atStartOfDay();
-        LocalDateTime endLocal = effectiveTo.plusDays(1).atStartOfDay();
+        // Order.createdAt is stored in canonical UTC (TIMESTAMP WITHOUT TIME ZONE)
+        LocalDateTime startUtc = LocalDateTime.ofInstant(startInstant, ZoneOffset.UTC);
+        LocalDateTime endUtc = LocalDateTime.ofInstant(endInstant, ZoneOffset.UTC);
 
         Long shopId = shop.getId();
 
@@ -95,12 +97,12 @@ public class OwnerDailyDashboardService {
                         && e.getSaleDate().isBefore(endInstant))
                 .toList();
 
-        // 2. Load eligible unreconciled orders in [startLocal, endLocal)
+        // 2. Load eligible unreconciled orders in [startUtc, endUtc)
         List<Order> unreconciledOrders = orderRepository.findByShopIdOrderByCreatedAtDesc(shopId).stream()
                 .filter(o -> !reconciledOrderIds.contains(o.getId()))
                 .filter(o -> o.getCreatedAt() != null
-                        && !o.getCreatedAt().isBefore(startLocal)
-                        && o.getCreatedAt().isBefore(endLocal))
+                        && !o.getCreatedAt().isBefore(startUtc)
+                        && o.getCreatedAt().isBefore(endUtc))
                 .filter(this::isEligibleOrder)
                 .toList();
 

@@ -19,6 +19,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.format.TextStyle;
 import java.util.*;
@@ -60,6 +61,17 @@ public class AnalyticsService {
         } catch (Exception e) {
             return ZoneId.systemDefault();
         }
+    }
+
+    private ZoneId resolveShopZone(Shop shop) {
+        if (shop != null && shop.getTimezone() != null && !shop.getTimezone().isBlank()) {
+            try {
+                return ZoneId.of(shop.getTimezone().trim());
+            } catch (Exception ignored) {
+                // Fall back to operational default if shop timezone is invalid
+            }
+        }
+        return getOperationalZone();
     }
 
     public Map<String, Object> getDashboardAnalytics(Long userId) {
@@ -110,7 +122,7 @@ public class AnalyticsService {
                 : BigDecimal.ZERO;
 
         // 4. Time Window Resolution
-        ZoneId zone = getOperationalZone();
+        ZoneId zone = resolveShopZone(shop);
         LocalDate today = LocalDate.now(zone);
         LocalDate startDate;
         int periodDays;
@@ -137,7 +149,8 @@ public class AnalyticsService {
                 break;
         }
 
-        LocalDateTime startDateTime = startDate.atStartOfDay();
+        LocalDateTime startDateTime = LocalDateTime.ofInstant(
+                startDate.atStartOfDay(zone).toInstant(), ZoneOffset.UTC);
 
         // 5. Build Chronological Daily Points and SalesByDay Map
         DateTimeFormatter shortLabelFormatter = DateTimeFormatter.ofPattern("EEE d", Locale.ENGLISH);
@@ -176,7 +189,7 @@ public class AnalyticsService {
 
         for (Order o : recentOrders) {
             if (o.getCreatedAt() != null && o.getTotalAmount() != null) {
-                LocalDate orderDate = o.getCreatedAt().atZone(ZoneId.systemDefault()).withZoneSameInstant(zone).toLocalDate();
+                LocalDate orderDate = o.getCreatedAt().atZone(ZoneOffset.UTC).withZoneSameInstant(zone).toLocalDate();
                 String dateStr = orderDate.toString();
 
                 Map<String, Object> point = dateLookup.get(dateStr);

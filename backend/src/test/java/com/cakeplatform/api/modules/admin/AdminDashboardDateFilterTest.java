@@ -1049,5 +1049,43 @@ public class AdminDashboardDateFilterTest {
         BusinessDocument reloadedDoc = businessDocumentRepository.findById(doc.getId()).orElseThrow();
         assertEquals(VerificationStatus.VERIFIED, reloadedDoc.getStatus(), "Business document must be VERIFIED");
     }
+
+    @Test
+    @DisplayName("M3 TZ: AdminDashboardService converts IST period boundaries to UTC when querying UTC-stored Order.createdAt")
+    void testAdminDashboardStats_UtcBoundaryIncludesNearMidnightIstOrder() throws Exception {
+        java.time.ZoneId ist = java.time.ZoneId.of("Asia/Kolkata");
+        LocalDate targetDay = LocalDate.of(2026, 11, 10);
+        // 2026-11-10 00:15 IST == 2026-11-09 18:45 UTC (previous UTC day, same IST day)
+        LocalDateTime utcCreatedAt = LocalDateTime.ofInstant(
+                targetDay.atTime(0, 15).atZone(ist).toInstant(), java.time.ZoneOffset.UTC);
+
+        Order o = new Order();
+        o.setOrderNumber("ORD-ADM-TZ-" + UUID.randomUUID().toString().substring(0, 8));
+        o.setShop(testShop);
+        o.setCustomerName("TZ Customer");
+        o.setCustomerPhone("9876543210");
+        o.setPaymentMethod("ONLINE_PAYMENT");
+        o.setOrderStatus("CONFIRMED");
+        o.setPaymentStatus("PAID");
+        o.setSubtotal(new BigDecimal("1234.00"));
+        o.setDiscountAmount(BigDecimal.ZERO);
+        o.setDeliveryCharge(BigDecimal.ZERO);
+        o.setTotalAmount(new BigDecimal("1234.00"));
+        o = orderRepository.save(o);
+        jdbcTemplate.update("UPDATE orders SET created_at = ? WHERE id = ?",
+                java.sql.Timestamp.valueOf(utcCreatedAt), o.getId());
+
+        MvcResult result = mockMvc.perform(get("/api/admin/dashboard/stats")
+                        .param("startDate", targetDay.toString())
+                        .param("endDate", targetDay.toString())
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        DashboardStatsResponse stats = objectMapper.readValue(
+                result.getResponse().getContentAsString(), DashboardStatsResponse.class);
+        assertTrue(stats.getPeriodGmv().compareTo(new BigDecimal("1234.00")) >= 0,
+                "Order at 00:15 IST (18:45 UTC prev day) must be included in targetDay IST GMV");
+    }
 }
 

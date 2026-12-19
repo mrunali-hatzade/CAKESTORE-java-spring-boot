@@ -175,8 +175,9 @@ class StageBAdminOperationsTest {
 
         LocalDateTime captured = startOfDayCaptor.getValue();
         assertNotNull(captured);
-        assertEquals(0, captured.getHour());
-        assertEquals(0, captured.getMinute());
+        // 00:00 Asia/Kolkata == 18:30 UTC (canonical UTC query boundary)
+        assertEquals(18, captured.getHour());
+        assertEquals(30, captured.getMinute());
         assertEquals(0, captured.getSecond());
         assertEquals(0, captured.getNano());
     }
@@ -196,8 +197,9 @@ class StageBAdminOperationsTest {
         assertEquals(new BigDecimal("82500.00"), stats.getMonthlyGmv());
         LocalDateTime captured = startOfMonthCaptor.getValue();
         assertNotNull(captured);
-        assertEquals(0, captured.getHour());
-        assertEquals(0, captured.getMinute());
+        // 00:00 Asia/Kolkata == 18:30 UTC (canonical UTC query boundary)
+        assertEquals(18, captured.getHour());
+        assertEquals(30, captured.getMinute());
     }
 
     // =========================================================================

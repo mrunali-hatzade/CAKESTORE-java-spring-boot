@@ -1069,7 +1069,9 @@ public class CustomerStorefrontService {
         if (request.getDeliveryDate() == null) {
             throw new IllegalArgumentException("Delivery date is required");
         }
-        if (request.getDeliveryDate().isBefore(java.time.LocalDate.now())) {
+        java.time.ZoneId shopZone = getOperatingHoursService().resolveZoneId(shop.getTimezone());
+        java.time.LocalDate shopToday = java.time.LocalDate.now(clock.withZone(shopZone));
+        if (request.getDeliveryDate().isBefore(shopToday)) {
             throw new IllegalArgumentException("Delivery date cannot be in the past");
         }
         
