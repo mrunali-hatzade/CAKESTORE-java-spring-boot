@@ -1207,11 +1207,14 @@ public class PhaseGCommunicationTest {
         sub.setId(220L);
         sub.setShop(testShop);
         sub.setStatus(com.cakeplatform.api.modules.subscription.SubscriptionStatus.ACTIVE);
-        sub.setExpiryDate(LocalDateTime.now().plusDays(3));
+        sub.setExpiryDate(LocalDateTime.now(java.time.ZoneOffset.UTC).plusDays(3).plusHours(1));
 
-        when(subRepo.findByStatus(com.cakeplatform.api.modules.subscription.SubscriptionStatus.ACTIVE)).thenReturn(List.of(sub));
+        when(subRepo.findByStatus(
+                com.cakeplatform.api.modules.subscription.SubscriptionStatus.ACTIVE,
+                org.springframework.data.domain.PageRequest.of(0, 100)))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(sub)));
 
-        scheduler.processSubscriptionExpiries();
+        scheduler.sendDailyExpiryReminders();
 
         verify(mockAdminNotifService).dispatchAdminNotification(
                 eq(AdminNotificationType.SUBSCRIPTION_EXPIRING),

@@ -62,6 +62,9 @@ export const Modal: React.FC<ModalProps> = ({
 
       {/* Modal Dialog */}
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title || 'Dialog'}
         className={cn(
           'relative w-full bg-white rounded-3xl shadow-elevated border border-brand-border/60 z-10 overflow-hidden transform transition-all max-h-[92vh] flex flex-col',
           maxWidths[maxWidth],
@@ -76,6 +79,8 @@ export const Modal: React.FC<ModalProps> = ({
               {description && <p className="text-xs text-brand-muted mt-1">{description}</p>}
             </div>
             <button
+              type="button"
+              aria-label="Close dialog"
               onClick={onClose}
               className="p-1 rounded-full text-brand-muted hover:text-brand-espresso hover:bg-brand-cream transition-colors"
             >

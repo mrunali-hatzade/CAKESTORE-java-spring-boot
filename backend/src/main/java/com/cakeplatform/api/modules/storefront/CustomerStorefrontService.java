@@ -192,7 +192,7 @@ public class CustomerStorefrontService {
         );
     }
 
-    private Shop getActiveShop(Long shopId) {
+    public Shop getActiveShop(Long shopId) {
         Shop shop = shopRepository.findById(shopId)
                 .orElseThrow(() -> new RuntimeException("Shop not found"));
         
@@ -228,14 +228,21 @@ public class CustomerStorefrontService {
             return false;
         }
         try {
-            var latest = subscriptionRepository.findFirstByShopIdOrderByCreatedAtDesc(shopId).orElse(null);
-            if (latest == null) {
-                return false;
+            java.time.LocalDateTime now = (clock != null)
+                    ? java.time.LocalDateTime.now(clock.withZone(java.time.ZoneOffset.UTC))
+                    : java.time.LocalDateTime.now(java.time.ZoneOffset.UTC);
+            var activeOpt = subscriptionRepository.findFirstByShopIdAndStatusOrderByCreatedAtDesc(
+                    shopId, com.cakeplatform.api.modules.subscription.SubscriptionStatus.ACTIVE);
+            if (activeOpt.isPresent()) {
+                var active = activeOpt.get();
+                return active.getExpiryDate() != null && active.getExpiryDate().isAfter(now);
             }
-            if (latest.getStatus() == null) {
+            var latest = subscriptionRepository.findFirstByShopIdOrderByCreatedAtDesc(shopId).orElse(null);
+            if (latest == null || latest.getStatus() == null) {
                 return false;
             }
             switch (latest.getStatus()) {
+                case PENDING:
                 case EXPIRED:
                 case SUSPENDED:
                 case CANCELLED:
@@ -243,12 +250,8 @@ public class CustomerStorefrontService {
                 default:
                     break;
             }
-            java.time.LocalDateTime now = (clock != null) ? java.time.LocalDateTime.now(clock) : java.time.LocalDateTime.now();
             // Expired if expiryDate is null or not after now (i.e., <= now)
-            if (latest.getExpiryDate() != null && !latest.getExpiryDate().isAfter(now)) {
-                return false;
-            }
-            return true;
+            return latest.getExpiryDate() == null || latest.getExpiryDate().isAfter(now);
         } catch (Throwable t) {
             log.warn("Failed evaluating subscription cache condition for shopId {}: {}", shopId, t.getMessage());
             return false;

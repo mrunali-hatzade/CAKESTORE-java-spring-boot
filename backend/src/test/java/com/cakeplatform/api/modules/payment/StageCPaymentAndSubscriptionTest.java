@@ -555,14 +555,13 @@ public class StageCPaymentAndSubscriptionTest {
     @Test
     @DisplayName("C3.6: Verify subscription payment with valid HMAC signature activates subscription")
     void testVerifySubscriptionPayment_ValidSignature() {
-        when(shopAccessValidator.getShopByOwnerId(1L)).thenReturn(testShop);
+        when(shopAccessValidator.validateBillingAccess(1L)).thenReturn(testShop);
 
         SubscriptionPlan plan = new SubscriptionPlan();
         plan.setId(1L);
         plan.setName("Pro Baker Studio");
         plan.setPrice(BigDecimal.valueOf(350));
         plan.setIsActive(true);
-        when(subscriptionPlanRepository.findById(1L)).thenReturn(Optional.of(plan));
 
         Payment pending = new Payment();
         pending.setId(600L);
@@ -601,10 +600,22 @@ public class StageCPaymentAndSubscriptionTest {
     @Test
     @DisplayName("C3.7: Verify subscription payment with invalid signature throws IllegalArgumentException")
     void testVerifySubscriptionPayment_InvalidSignature_Rejected() {
+        when(shopAccessValidator.validateBillingAccess(1L)).thenReturn(testShop);
+
         SubscriptionPlan plan = new SubscriptionPlan();
         plan.setId(1L);
+        plan.setPrice(BigDecimal.valueOf(350));
         plan.setIsActive(true);
-        when(subscriptionPlanRepository.findById(1L)).thenReturn(Optional.of(plan));
+
+        Payment pending = new Payment();
+        pending.setId(600L);
+        pending.setShop(testShop);
+        pending.setPlan(plan);
+        pending.setAmount(BigDecimal.valueOf(350));
+        pending.setCurrency("INR");
+        pending.setStatus("PENDING");
+        pending.setProviderOrderId("order_rzp_sub_600");
+        when(paymentRepository.findByProviderOrderId("order_rzp_sub_600")).thenReturn(Optional.of(pending));
 
         doReturn(true).when(razorpayService).isConfigured();
         doReturn(false).when(razorpayService).verifyPaymentSignature(eq("order_rzp_sub_600"), eq("pay_rzp_777"), any());
@@ -617,19 +628,19 @@ public class StageCPaymentAndSubscriptionTest {
                                 "razorpaySignature", "tampered_signature_hex",
                                 "planId", 1L
                         )));
+        verify(subscriptionService, never()).processSuccessfulPayment(any(), any(), any(), any(), any());
     }
 
     @Test
     @DisplayName("C3.8: Verify subscription payment in unconfigured test profile accepts simulated signature")
     void testVerifySubscriptionPayment_SimulatedSignature_InTestProfile() {
-        when(shopAccessValidator.getShopByOwnerId(1L)).thenReturn(testShop);
+        when(shopAccessValidator.validateBillingAccess(1L)).thenReturn(testShop);
 
         SubscriptionPlan plan = new SubscriptionPlan();
         plan.setId(1L);
         plan.setName("Pro Baker Studio");
         plan.setPrice(BigDecimal.valueOf(350));
         plan.setIsActive(true);
-        when(subscriptionPlanRepository.findById(1L)).thenReturn(Optional.of(plan));
 
         Payment pending = new Payment();
         pending.setId(601L);
@@ -668,10 +679,22 @@ public class StageCPaymentAndSubscriptionTest {
     @Test
     @DisplayName("C3.9: Simulated signature is STRICTLY REJECTED in production profile")
     void testVerifySubscriptionPayment_SimulatedSignature_RejectedInProdProfile() {
+        when(shopAccessValidator.validateBillingAccess(1L)).thenReturn(testShop);
+
         SubscriptionPlan plan = new SubscriptionPlan();
         plan.setId(1L);
+        plan.setPrice(BigDecimal.valueOf(350));
         plan.setIsActive(true);
-        when(subscriptionPlanRepository.findById(1L)).thenReturn(Optional.of(plan));
+
+        Payment pending = new Payment();
+        pending.setId(601L);
+        pending.setShop(testShop);
+        pending.setPlan(plan);
+        pending.setAmount(BigDecimal.valueOf(350));
+        pending.setCurrency("INR");
+        pending.setStatus("PENDING");
+        pending.setProviderOrderId("order_mock_sub_601");
+        when(paymentRepository.findByProviderOrderId("order_mock_sub_601")).thenReturn(Optional.of(pending));
 
         doReturn(false).when(razorpayService).isConfigured();
         org.springframework.mock.env.MockEnvironment prodEnv = new org.springframework.mock.env.MockEnvironment();
@@ -688,15 +711,28 @@ public class StageCPaymentAndSubscriptionTest {
                                 "planId", 1L
                         )));
         assertTrue(ex.getMessage().contains("Razorpay is not configured for production use"));
+        verify(subscriptionService, never()).processSuccessfulPayment(any(), any(), any(), any(), any());
     }
 
     @Test
     @DisplayName("C3.10: Simulated signature is STRICTLY REJECTED in staging profile")
     void testVerifySubscriptionPayment_SimulatedSignature_RejectedInStagingProfile() {
+        when(shopAccessValidator.validateBillingAccess(1L)).thenReturn(testShop);
+
         SubscriptionPlan plan = new SubscriptionPlan();
         plan.setId(1L);
+        plan.setPrice(BigDecimal.valueOf(350));
         plan.setIsActive(true);
-        when(subscriptionPlanRepository.findById(1L)).thenReturn(Optional.of(plan));
+
+        Payment pending = new Payment();
+        pending.setId(601L);
+        pending.setShop(testShop);
+        pending.setPlan(plan);
+        pending.setAmount(BigDecimal.valueOf(350));
+        pending.setCurrency("INR");
+        pending.setStatus("PENDING");
+        pending.setProviderOrderId("order_mock_sub_601");
+        when(paymentRepository.findByProviderOrderId("order_mock_sub_601")).thenReturn(Optional.of(pending));
 
         doReturn(false).when(razorpayService).isConfigured();
         org.springframework.mock.env.MockEnvironment stagingEnv = new org.springframework.mock.env.MockEnvironment();
@@ -712,15 +748,28 @@ public class StageCPaymentAndSubscriptionTest {
                                 "planId", 1L
                         )));
         assertTrue(ex.getMessage().contains("Razorpay is not configured for production use"));
+        verify(subscriptionService, never()).processSuccessfulPayment(any(), any(), any(), any(), any());
     }
 
     @Test
     @DisplayName("C3.11: Simulated signature is STRICTLY REJECTED when no explicit test/dev profile is active")
     void testVerifySubscriptionPayment_SimulatedSignature_RejectedWhenNoExplicitProfile() {
+        when(shopAccessValidator.validateBillingAccess(1L)).thenReturn(testShop);
+
         SubscriptionPlan plan = new SubscriptionPlan();
         plan.setId(1L);
+        plan.setPrice(BigDecimal.valueOf(350));
         plan.setIsActive(true);
-        when(subscriptionPlanRepository.findById(1L)).thenReturn(Optional.of(plan));
+
+        Payment pending = new Payment();
+        pending.setId(601L);
+        pending.setShop(testShop);
+        pending.setPlan(plan);
+        pending.setAmount(BigDecimal.valueOf(350));
+        pending.setCurrency("INR");
+        pending.setStatus("PENDING");
+        pending.setProviderOrderId("order_mock_sub_601");
+        when(paymentRepository.findByProviderOrderId("order_mock_sub_601")).thenReturn(Optional.of(pending));
 
         doReturn(false).when(razorpayService).isConfigured();
         org.springframework.mock.env.MockEnvironment defaultEnv = new org.springframework.mock.env.MockEnvironment();
@@ -736,6 +785,337 @@ public class StageCPaymentAndSubscriptionTest {
                                 "planId", 1L
                         )));
         assertTrue(ex.getMessage().contains("Razorpay is not configured for production use"));
+        verify(subscriptionService, never()).processSuccessfulPayment(any(), any(), any(), any(), any());
+    }
+
+    // =========================================================================
+    // M4.2.1 - Subscription Payment Verification Safety Regression Tests (D-2)
+    // =========================================================================
+
+    @Test
+    @DisplayName("M4.2.1-1: Plan deactivated after initiation still verifies captured payment safely")
+    void testVerifySubscriptionPayment_PlanDeactivatedAfterInitiation_Succeeds() {
+        when(shopAccessValidator.validateBillingAccess(1L)).thenReturn(testShop);
+
+        SubscriptionPlan deactivatedPlan = new SubscriptionPlan();
+        deactivatedPlan.setId(10L);
+        deactivatedPlan.setName("Legacy Monthly Plan");
+        deactivatedPlan.setPrice(BigDecimal.valueOf(350));
+        deactivatedPlan.setDurationDays(30);
+        deactivatedPlan.setIsActive(false); // Deactivated by Super Admin after initiation
+
+        Payment pending = new Payment();
+        pending.setId(700L);
+        pending.setShop(testShop);
+        pending.setPlan(deactivatedPlan);
+        pending.setAmount(BigDecimal.valueOf(350));
+        pending.setCurrency("INR");
+        pending.setStatus("PENDING");
+        pending.setProviderOrderId("order_rzp_deact_700");
+        when(paymentRepository.findByProviderOrderId("order_rzp_deact_700")).thenReturn(Optional.of(pending));
+
+        doReturn(true).when(razorpayService).isConfigured();
+        doReturn(true).when(razorpayService).verifyPaymentSignature("order_rzp_deact_700", "pay_rzp_deact_1", "valid_sig");
+        doNothing().when(razorpayService).verifyOrderDetails("order_rzp_deact_700", BigDecimal.valueOf(350), "INR");
+
+        when(subscriptionService.processSuccessfulPayment(eq(1L), eq(deactivatedPlan), eq("order_rzp_deact_700"), eq("pay_rzp_deact_1"), eq(pending)))
+                .thenAnswer(inv -> {
+                    Payment p = inv.getArgument(4);
+                    p.setStatus("COMPLETED");
+                    return p;
+                });
+
+        ResponseEntity<Map<String, Object>> res = ownerPaymentController.verifySubscriptionPayment(
+                ownerDetails, Map.of(
+                        "razorpayOrderId", "order_rzp_deact_700",
+                        "razorpayPaymentId", "pay_rzp_deact_1",
+                        "razorpaySignature", "valid_sig",
+                        "planId", 10L
+                ));
+
+        assertEquals(HttpStatus.OK, res.getStatusCode());
+        assertEquals("SUCCESS", res.getBody().get("status"));
+        verify(razorpayService).verifyOrderDetails("order_rzp_deact_700", BigDecimal.valueOf(350), "INR");
+        verify(subscriptionService).processSuccessfulPayment(1L, deactivatedPlan, "order_rzp_deact_700", "pay_rzp_deact_1", pending);
+    }
+
+    @Test
+    @DisplayName("M4.2.1-2: Plan price changed after initiation verifies against server-recorded Payment amount")
+    void testVerifySubscriptionPayment_PlanPriceChangedAfterInitiation_UsesPaymentSnapshot() {
+        when(shopAccessValidator.validateBillingAccess(1L)).thenReturn(testShop);
+
+        SubscriptionPlan repricedPlan = new SubscriptionPlan();
+        repricedPlan.setId(11L);
+        repricedPlan.setName("Pro Baker Studio");
+        repricedPlan.setPrice(BigDecimal.valueOf(499)); // Raised after owner initiated at 350
+        repricedPlan.setDurationDays(30);
+        repricedPlan.setIsActive(true);
+
+        Payment pending = new Payment();
+        pending.setId(701L);
+        pending.setShop(testShop);
+        pending.setPlan(repricedPlan);
+        pending.setAmount(BigDecimal.valueOf(350)); // Server-recorded initiated price
+        pending.setCurrency("INR");
+        pending.setStatus("PENDING");
+        pending.setProviderOrderId("order_rzp_reprice_701");
+        when(paymentRepository.findByProviderOrderId("order_rzp_reprice_701")).thenReturn(Optional.of(pending));
+
+        doReturn(true).when(razorpayService).isConfigured();
+        doReturn(true).when(razorpayService).verifyPaymentSignature("order_rzp_reprice_701", "pay_rzp_reprice_1", "valid_sig");
+        doNothing().when(razorpayService).verifyOrderDetails("order_rzp_reprice_701", BigDecimal.valueOf(350), "INR");
+
+        when(subscriptionService.processSuccessfulPayment(eq(1L), eq(repricedPlan), eq("order_rzp_reprice_701"), eq("pay_rzp_reprice_1"), eq(pending)))
+                .thenAnswer(inv -> {
+                    Payment p = inv.getArgument(4);
+                    p.setStatus("COMPLETED");
+                    return p;
+                });
+
+        ResponseEntity<Map<String, Object>> res = ownerPaymentController.verifySubscriptionPayment(
+                ownerDetails, Map.of(
+                        "razorpayOrderId", "order_rzp_reprice_701",
+                        "razorpayPaymentId", "pay_rzp_reprice_1",
+                        "razorpaySignature", "valid_sig",
+                        "planId", 11L,
+                        "amount", 1 // Untrusted client amount must be ignored
+                ));
+
+        assertEquals(HttpStatus.OK, res.getStatusCode());
+        assertEquals("SUCCESS", res.getBody().get("status"));
+        verify(razorpayService).verifyOrderDetails("order_rzp_reprice_701", BigDecimal.valueOf(350), "INR");
+        verify(razorpayService, never()).verifyOrderDetails(any(), eq(BigDecimal.valueOf(499)), any());
+    }
+
+    @Test
+    @DisplayName("M4.2.1-3: Payment amount mismatch from Razorpay order verification is rejected")
+    void testVerifySubscriptionPayment_ProviderAmountMismatch_Rejected() {
+        when(shopAccessValidator.validateBillingAccess(1L)).thenReturn(testShop);
+
+        SubscriptionPlan plan = new SubscriptionPlan();
+        plan.setId(12L);
+        plan.setPrice(BigDecimal.valueOf(350));
+        plan.setIsActive(true);
+
+        Payment pending = new Payment();
+        pending.setId(702L);
+        pending.setShop(testShop);
+        pending.setPlan(plan);
+        pending.setAmount(BigDecimal.valueOf(350));
+        pending.setCurrency("INR");
+        pending.setStatus("PENDING");
+        pending.setProviderOrderId("order_rzp_amt_702");
+        when(paymentRepository.findByProviderOrderId("order_rzp_amt_702")).thenReturn(Optional.of(pending));
+
+        doReturn(true).when(razorpayService).isConfigured();
+        doReturn(true).when(razorpayService).verifyPaymentSignature("order_rzp_amt_702", "pay_rzp_amt_1", "valid_sig");
+        doThrow(new IllegalArgumentException("Payment verification failed. Amount mismatch from provider."))
+                .when(razorpayService).verifyOrderDetails("order_rzp_amt_702", BigDecimal.valueOf(350), "INR");
+
+        assertThrows(IllegalArgumentException.class, () ->
+                ownerPaymentController.verifySubscriptionPayment(
+                        ownerDetails, Map.of(
+                                "razorpayOrderId", "order_rzp_amt_702",
+                                "razorpayPaymentId", "pay_rzp_amt_1",
+                                "razorpaySignature", "valid_sig",
+                                "planId", 12L
+                        )));
+        verify(subscriptionService, never()).processSuccessfulPayment(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("M4.2.1-4: Plan ID mismatch against PENDING Payment record is rejected")
+    void testVerifySubscriptionPayment_PlanIdMismatch_Rejected() {
+        when(shopAccessValidator.validateBillingAccess(1L)).thenReturn(testShop);
+
+        SubscriptionPlan initiatedPlan = new SubscriptionPlan();
+        initiatedPlan.setId(13L);
+        initiatedPlan.setPrice(BigDecimal.valueOf(350));
+        initiatedPlan.setIsActive(true);
+
+        Payment pending = new Payment();
+        pending.setId(703L);
+        pending.setShop(testShop);
+        pending.setPlan(initiatedPlan);
+        pending.setAmount(BigDecimal.valueOf(350));
+        pending.setCurrency("INR");
+        pending.setStatus("PENDING");
+        pending.setProviderOrderId("order_rzp_plan_703");
+        when(paymentRepository.findByProviderOrderId("order_rzp_plan_703")).thenReturn(Optional.of(pending));
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () ->
+                ownerPaymentController.verifySubscriptionPayment(
+                        ownerDetails, Map.of(
+                                "razorpayOrderId", "order_rzp_plan_703",
+                                "razorpayPaymentId", "pay_rzp_plan_1",
+                                "razorpaySignature", "valid_sig",
+                                "planId", 99L // Different plan submitted by client
+                        )));
+        assertTrue(ex.getMessage().contains("Payment plan mismatch"));
+        verify(subscriptionService, never()).processSuccessfulPayment(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("M4.2.1-5: Razorpay order ID mismatch against Payment record is rejected")
+    void testVerifySubscriptionPayment_OrderIdMismatch_Rejected() {
+        when(shopAccessValidator.validateBillingAccess(1L)).thenReturn(testShop);
+
+        SubscriptionPlan plan = new SubscriptionPlan();
+        plan.setId(14L);
+        plan.setPrice(BigDecimal.valueOf(350));
+        plan.setIsActive(true);
+
+        Payment pending = new Payment();
+        pending.setId(704L);
+        pending.setShop(testShop);
+        pending.setPlan(plan);
+        pending.setAmount(BigDecimal.valueOf(350));
+        pending.setCurrency("INR");
+        pending.setStatus("PENDING");
+        pending.setProviderOrderId("order_rzp_actual_704");
+        when(paymentRepository.findByProviderOrderId("order_rzp_forged_704")).thenReturn(Optional.of(pending));
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () ->
+                ownerPaymentController.verifySubscriptionPayment(
+                        ownerDetails, Map.of(
+                                "razorpayOrderId", "order_rzp_forged_704",
+                                "razorpayPaymentId", "pay_rzp_ord_1",
+                                "razorpaySignature", "valid_sig",
+                                "planId", 14L
+                        )));
+        assertTrue(ex.getMessage().contains("Payment order ID mismatch"));
+        verify(subscriptionService, never()).processSuccessfulPayment(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("M4.2.1-6: Payment belonging to another owner's shop is rejected")
+    void testVerifySubscriptionPayment_OtherShopPayment_Rejected() {
+        when(shopAccessValidator.validateBillingAccess(1L)).thenReturn(testShop);
+
+        SubscriptionPlan plan = new SubscriptionPlan();
+        plan.setId(15L);
+        plan.setPrice(BigDecimal.valueOf(350));
+        plan.setIsActive(true);
+
+        Payment otherShopPayment = new Payment();
+        otherShopPayment.setId(705L);
+        otherShopPayment.setShop(otherShop);
+        otherShopPayment.setPlan(plan);
+        otherShopPayment.setAmount(BigDecimal.valueOf(350));
+        otherShopPayment.setCurrency("INR");
+        otherShopPayment.setStatus("PENDING");
+        otherShopPayment.setProviderOrderId("order_rzp_other_705");
+        when(paymentRepository.findByProviderOrderId("order_rzp_other_705")).thenReturn(Optional.of(otherShopPayment));
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () ->
+                ownerPaymentController.verifySubscriptionPayment(
+                        ownerDetails, Map.of(
+                                "razorpayOrderId", "order_rzp_other_705",
+                                "razorpayPaymentId", "pay_rzp_other_1",
+                                "razorpaySignature", "valid_sig",
+                                "planId", 15L
+                        )));
+        assertTrue(ex.getMessage().contains("does not belong to this shop"));
+        verify(razorpayService, never()).verifyOrderDetails(any(), any(), any());
+        verify(subscriptionService, never()).processSuccessfulPayment(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("M4.2.1-7: Duplicate successful verification returns idempotent SUCCESS without reprocessing")
+    void testVerifySubscriptionPayment_DuplicateCompleted_Idempotent() {
+        when(shopAccessValidator.validateBillingAccess(1L)).thenReturn(testShop);
+
+        Payment completed = new Payment();
+        completed.setId(706L);
+        completed.setShop(testShop);
+        completed.setStatus("COMPLETED");
+        completed.setProviderOrderId("order_rzp_done_706");
+        when(paymentRepository.findByProviderOrderId("order_rzp_done_706")).thenReturn(Optional.of(completed));
+
+        ResponseEntity<Map<String, Object>> res = ownerPaymentController.verifySubscriptionPayment(
+                ownerDetails, Map.of(
+                        "razorpayOrderId", "order_rzp_done_706",
+                        "razorpayPaymentId", "pay_rzp_done_1",
+                        "razorpaySignature", "valid_sig",
+                        "planId", 16L
+                ));
+
+        assertEquals(HttpStatus.OK, res.getStatusCode());
+        assertEquals("SUCCESS", res.getBody().get("status"));
+        assertEquals("Payment already verified", res.getBody().get("message"));
+        verify(subscriptionService, never()).processSuccessfulPayment(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("M4.2.1-8: Failed or uncaptured payment cannot be verified to activate subscription")
+    void testVerifySubscriptionPayment_FailedPayment_Rejected() {
+        when(shopAccessValidator.validateBillingAccess(1L)).thenReturn(testShop);
+
+        Payment failed = new Payment();
+        failed.setId(707L);
+        failed.setShop(testShop);
+        failed.setStatus("FAILED");
+        failed.setProviderOrderId("order_rzp_fail_707");
+        when(paymentRepository.findByProviderOrderId("order_rzp_fail_707")).thenReturn(Optional.of(failed));
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class, () ->
+                ownerPaymentController.verifySubscriptionPayment(
+                        ownerDetails, Map.of(
+                                "razorpayOrderId", "order_rzp_fail_707",
+                                "razorpayPaymentId", "pay_rzp_fail_1",
+                                "razorpaySignature", "valid_sig",
+                                "planId", 17L
+                        )));
+        assertTrue(ex.getMessage().contains("not in a pending state"));
+        verify(subscriptionService, never()).processSuccessfulPayment(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("M4.2.1-9: processSuccessfulPayment snapshots Payment amount when plan price changed after initiation")
+    void testProcessSuccessfulPayment_SnapshotsPaymentAmount() {
+        SubscriptionRepository subRepo = mock(SubscriptionRepository.class);
+        PaymentRepository pRepo = mock(PaymentRepository.class);
+        ShopRepository sRepo = mock(ShopRepository.class);
+        ShopStatusManager ssMgr = mock(ShopStatusManager.class);
+        ActivityLoggerService aLogger = mock(ActivityLoggerService.class);
+        NotificationService nService = mock(NotificationService.class);
+
+        SubscriptionService subService = new SubscriptionService(
+                subRepo, pRepo, sRepo, ssMgr, aLogger, nService, adminNotificationService
+        );
+
+        when(sRepo.findByOwnerId(1L)).thenReturn(List.of(testShop));
+
+        SubscriptionPlan repricedPlan = new SubscriptionPlan();
+        repricedPlan.setId(18L);
+        repricedPlan.setName("Pro Baker Studio");
+        repricedPlan.setPrice(BigDecimal.valueOf(499)); // Raised after initiation
+        repricedPlan.setDurationDays(30);
+        repricedPlan.setIsActive(false); // Also deactivated after initiation
+
+        Payment lockedPayment = new Payment();
+        lockedPayment.setId(708L);
+        lockedPayment.setShop(testShop);
+        lockedPayment.setPlan(repricedPlan);
+        lockedPayment.setAmount(BigDecimal.valueOf(350)); // Server-recorded initiated price
+        lockedPayment.setStatus("PENDING");
+
+        when(pRepo.findByIdWithLock(708L)).thenReturn(Optional.of(lockedPayment));
+        when(pRepo.save(any(Payment.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        ArgumentCaptor<Subscription> subCaptor = ArgumentCaptor.forClass(Subscription.class);
+        when(subRepo.save(subCaptor.capture())).thenAnswer(inv -> {
+            Subscription s = inv.getArgument(0);
+            s.setId(300L);
+            return s;
+        });
+
+        Payment result = subService.processSuccessfulPayment(
+                1L, repricedPlan, "order_rzp_708", "pay_rzp_708", lockedPayment);
+
+        assertEquals("COMPLETED", result.getStatus());
+        assertEquals(0, BigDecimal.valueOf(350).compareTo(subCaptor.getValue().getAmount()));
+        assertEquals(SubscriptionStatus.ACTIVE, subCaptor.getValue().getStatus());
     }
 
     // =========================================================================

@@ -26,6 +26,10 @@ public interface ShopRepository extends JpaRepository<Shop, Long>, JpaSpecificat
     @Query(value = "SELECT * FROM shops WHERE id = :id", nativeQuery = true)
     java.util.Optional<Shop> findByIdIncludingDeleted(@Param("id") Long id);
 
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM Shop s WHERE s.id = :id")
+    java.util.Optional<Shop> findByIdWithLock(@Param("id") Long id);
+
     @Query("SELECT COUNT(s) FROM Shop s WHERE s.status != com.cakeplatform.api.modules.shop.ShopStatus.SUSPENDED " +
            "AND s.id NOT IN (SELECT sub.shop.id FROM Subscription sub WHERE sub.status = com.cakeplatform.api.modules.subscription.SubscriptionStatus.ACTIVE) " +
            "AND s.id NOT IN (SELECT sub.shop.id FROM Subscription sub WHERE sub.status = com.cakeplatform.api.modules.subscription.SubscriptionStatus.EXPIRED)")
@@ -65,6 +69,7 @@ public interface ShopRepository extends JpaRepository<Shop, Long>, JpaSpecificat
                    "FROM shops s " +
                    "WHERE s.status = 'ACTIVE' AND s.is_deleted = false " +
                    "  AND COALESCE(s.is_owner_enabled, true) = true AND COALESCE(s.is_marketplace_restricted, false) = false " +
+                   "  AND EXISTS (SELECT 1 FROM subscriptions sub WHERE sub.shop_id = s.id AND sub.status = 'ACTIVE' AND sub.expiry_date IS NOT NULL AND sub.expiry_date > (NOW() AT TIME ZONE 'UTC')) " +
                    "  AND s.city IS NOT NULL AND TRIM(s.city) != '' " +
                    "GROUP BY s.city, s.state " +
                    "ORDER BY COUNT(s.id) DESC, s.city ASC",
@@ -104,6 +109,7 @@ public interface ShopRepository extends JpaRepository<Shop, Long>, JpaSpecificat
                    "WHERE s.status = 'ACTIVE' AND s.is_deleted = false " +
                    "  AND COALESCE(s.is_owner_enabled, true) = true " +
                    "  AND COALESCE(s.is_marketplace_restricted, false) = false " +
+                   "  AND EXISTS (SELECT 1 FROM subscriptions sub WHERE sub.shop_id = s.id AND sub.status = 'ACTIVE' AND sub.expiry_date IS NOT NULL AND sub.expiry_date > (NOW() AT TIME ZONE 'UTC')) " +
                    "  AND s.latitude IS NOT NULL " +
                    "  AND s.longitude IS NOT NULL " +
                    "  AND s.latitude BETWEEN :minLat AND :maxLat " +
@@ -183,6 +189,7 @@ public interface ShopRepository extends JpaRepository<Shop, Long>, JpaSpecificat
                    "WHERE s.status = 'ACTIVE' AND s.is_deleted = false " +
                    "  AND COALESCE(s.is_owner_enabled, true) = true " +
                    "  AND COALESCE(s.is_marketplace_restricted, false) = false " +
+                   "  AND EXISTS (SELECT 1 FROM subscriptions sub WHERE sub.shop_id = s.id AND sub.status = 'ACTIVE' AND sub.expiry_date IS NOT NULL AND sub.expiry_date > (NOW() AT TIME ZONE 'UTC')) " +
                    "  AND s.latitude IS NOT NULL AND s.longitude IS NOT NULL " +
                    "  AND s.latitude BETWEEN :minLat AND :maxLat AND s.longitude BETWEEN :minLng AND :maxLng " +
                    "  AND (CAST(:city AS text) IS NULL OR LOWER(TRIM(s.city)) = LOWER(TRIM(CAST(:city AS text)))) " +
@@ -252,6 +259,7 @@ public interface ShopRepository extends JpaRepository<Shop, Long>, JpaSpecificat
                    "WHERE s.status = 'ACTIVE' AND s.is_deleted = false " +
                    "  AND COALESCE(s.is_owner_enabled, true) = true " +
                    "  AND COALESCE(s.is_marketplace_restricted, false) = false " +
+                   "  AND EXISTS (SELECT 1 FROM subscriptions sub WHERE sub.shop_id = s.id AND sub.status = 'ACTIVE' AND sub.expiry_date IS NOT NULL AND sub.expiry_date > (NOW() AT TIME ZONE 'UTC')) " +
                    "  AND s.latitude IS NOT NULL AND s.longitude IS NOT NULL " +
                    "  AND s.latitude BETWEEN :minLat AND :maxLat AND s.longitude BETWEEN :minLng AND :maxLng " +
                    "  AND (CAST(:city AS text) IS NULL OR LOWER(TRIM(s.city)) = LOWER(TRIM(CAST(:city AS text)))) " +
@@ -314,6 +322,7 @@ public interface ShopRepository extends JpaRepository<Shop, Long>, JpaSpecificat
                    "  WHERE s.status = 'ACTIVE' AND s.is_deleted = false " +
                    "    AND COALESCE(s.is_owner_enabled, true) = true " +
                    "    AND COALESCE(s.is_marketplace_restricted, false) = false " +
+                   "    AND EXISTS (SELECT 1 FROM subscriptions sub WHERE sub.shop_id = s.id AND sub.status = 'ACTIVE' AND sub.expiry_date IS NOT NULL AND sub.expiry_date > (NOW() AT TIME ZONE 'UTC')) " +
                    "    AND s.latitude IS NOT NULL " +
                    "    AND s.longitude IS NOT NULL " +
                    "    AND s.latitude BETWEEN :minLat AND :maxLat " +
@@ -416,6 +425,7 @@ public interface ShopRepository extends JpaRepository<Shop, Long>, JpaSpecificat
                    "WHERE s.status = 'ACTIVE' AND s.is_deleted = false " +
                    "  AND COALESCE(s.is_owner_enabled, true) = true " +
                    "  AND COALESCE(s.is_marketplace_restricted, false) = false " +
+                   "  AND EXISTS (SELECT 1 FROM subscriptions sub WHERE sub.shop_id = s.id AND sub.status = 'ACTIVE' AND sub.expiry_date IS NOT NULL AND sub.expiry_date > (NOW() AT TIME ZONE 'UTC')) " +
                    "  AND (CAST(:city AS text) IS NULL OR LOWER(TRIM(s.city)) = LOWER(TRIM(CAST(:city AS text)))) " +
                    "  AND (CAST(:state AS text) IS NULL OR LOWER(TRIM(s.state)) = LOWER(TRIM(CAST(:state AS text)))) " +
                    "  AND (CAST(:district AS text) IS NULL OR LOWER(TRIM(s.district)) = LOWER(TRIM(CAST(:district AS text)))) " +
@@ -494,6 +504,7 @@ public interface ShopRepository extends JpaRepository<Shop, Long>, JpaSpecificat
                    "WHERE s.status = 'ACTIVE' AND s.is_deleted = false " +
                    "  AND COALESCE(s.is_owner_enabled, true) = true " +
                    "  AND COALESCE(s.is_marketplace_restricted, false) = false " +
+                   "  AND EXISTS (SELECT 1 FROM subscriptions sub WHERE sub.shop_id = s.id AND sub.status = 'ACTIVE' AND sub.expiry_date IS NOT NULL AND sub.expiry_date > (NOW() AT TIME ZONE 'UTC')) " +
                    "  AND (CAST(:city AS text) IS NULL OR LOWER(TRIM(s.city)) = LOWER(TRIM(CAST(:city AS text)))) " +
                    "  AND (CAST(:state AS text) IS NULL OR LOWER(TRIM(s.state)) = LOWER(TRIM(CAST(:state AS text)))) " +
                    "  AND (CAST(:district AS text) IS NULL OR LOWER(TRIM(s.district)) = LOWER(TRIM(CAST(:district AS text)))) " +
@@ -552,6 +563,7 @@ public interface ShopRepository extends JpaRepository<Shop, Long>, JpaSpecificat
                    "WHERE s.status = 'ACTIVE' AND s.is_deleted = false " +
                    "  AND COALESCE(s.is_owner_enabled, true) = true " +
                    "  AND COALESCE(s.is_marketplace_restricted, false) = false " +
+                   "  AND EXISTS (SELECT 1 FROM subscriptions sub WHERE sub.shop_id = s.id AND sub.status = 'ACTIVE' AND sub.expiry_date IS NOT NULL AND sub.expiry_date > (NOW() AT TIME ZONE 'UTC')) " +
                    "  AND (CAST(:city AS text) IS NULL OR LOWER(TRIM(s.city)) = LOWER(TRIM(CAST(:city AS text)))) " +
                    "  AND (CAST(:state AS text) IS NULL OR LOWER(TRIM(s.state)) = LOWER(TRIM(CAST(:state AS text)))) " +
                    "  AND (CAST(:district AS text) IS NULL OR LOWER(TRIM(s.district)) = LOWER(TRIM(CAST(:district AS text)))) " +

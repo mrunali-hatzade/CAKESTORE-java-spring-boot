@@ -30,7 +30,7 @@ test.describe('R-03.4.4 Owner Product Management (CRUD, Variants & Stock)', () =
     // Fix compare-at price & add custom variant
     await page.getByPlaceholder('e.g. 550 (Optional)').fill('');
     await page.getByPlaceholder('Variant (e.g. 1.5 kg)').fill('1.5 kg');
-    await page.getByPlaceholder('Price (₹)').fill('1250');
+    await page.getByPlaceholder('Price (₹)', { exact: true }).fill('1250');
     await page.getByRole('button', { name: '+ Add' }).click();
     await expect(page.getByText('1.5 kg').first()).toBeVisible();
 

@@ -211,6 +211,9 @@ public class OwnerPaymentController {
 
     /**
      * C1: Verify subscription payment signature and update subscription & shop state.
+     * Uses the server-recorded PENDING Payment record as the authoritative reference
+     * for plan, amount, and currency so legitimate payments initiated before a plan
+     * deactivation or price update can still complete safely.
      */
     @PostMapping("/verify-subscription")
     public ResponseEntity<Map<String, Object>> verifySubscriptionPayment(
@@ -219,24 +222,61 @@ public class OwnerPaymentController {
         String razorpayOrderId = (String) payload.get("razorpayOrderId");
         String razorpayPaymentId = (String) payload.get("razorpayPaymentId");
         String razorpaySignature = (String) payload.get("razorpaySignature");
-        
+
         Number planIdNum = (Number) payload.get("planId");
         if (planIdNum == null) {
             throw new IllegalArgumentException("planId is required for verification");
         }
+        long requestedPlanId = planIdNum.longValue();
 
-        SubscriptionPlan plan = subscriptionPlanRepository.findById(planIdNum.longValue())
-                .orElseThrow(() -> new IllegalArgumentException("Invalid subscription plan"));
-
-        if (!plan.getIsActive()) {
-            throw new IllegalStateException("Selected subscription plan is no longer active");
-        }
-
-        if (razorpayOrderId == null || razorpayPaymentId == null || razorpaySignature == null) {
+        if (razorpayOrderId == null || razorpayOrderId.isBlank()
+                || razorpayPaymentId == null || razorpayPaymentId.isBlank()
+                || razorpaySignature == null || razorpaySignature.isBlank()) {
             throw new IllegalArgumentException("Missing required payment verification parameters");
         }
 
-        // Signature verification
+        Shop shop = shopAccessValidator.validateBillingAccess(userDetails.getId());
+        Payment payment = paymentRepository.findByProviderOrderId(razorpayOrderId)
+                .orElseThrow(() -> new IllegalArgumentException("Payment order not found"));
+
+        if (payment.getShop() == null || !payment.getShop().getId().equals(shop.getId())) {
+            throw new IllegalArgumentException("Payment does not belong to this shop");
+        }
+
+        if (payment.getProviderOrderId() == null || !payment.getProviderOrderId().equals(razorpayOrderId)) {
+            throw new IllegalArgumentException("Payment order ID mismatch. Security check failed.");
+        }
+
+        if ("COMPLETED".equalsIgnoreCase(payment.getStatus())) {
+            return ResponseEntity.ok(Map.of(
+                    "status", "SUCCESS",
+                    "message", "Payment already verified",
+                    "paymentId", payment.getId()
+            ));
+        }
+
+        if (!"PENDING".equalsIgnoreCase(payment.getStatus())) {
+            throw new IllegalStateException("Payment is not in a pending state");
+        }
+
+        SubscriptionPlan initiatedPlan = payment.getPlan();
+        if (initiatedPlan == null || initiatedPlan.getId() == null) {
+            throw new IllegalStateException("Payment is missing associated subscription plan.");
+        }
+
+        if (!initiatedPlan.getId().equals(requestedPlanId)) {
+            throw new IllegalArgumentException("Payment plan mismatch. Security check failed.");
+        }
+
+        if (payment.getAmount() == null || payment.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
+            throw new IllegalStateException("Payment record has an invalid amount.");
+        }
+
+        String expectedCurrency = (payment.getCurrency() != null && !payment.getCurrency().isBlank())
+                ? payment.getCurrency()
+                : "INR";
+
+        // Signature and authoritative provider order verification against the initiated Payment snapshot
         if (!razorpayService.isConfigured()) {
             if (isAllowedMockEnvironment() && "simulated_test_sig".equals(razorpaySignature)) {
                 log.info("[TEST/DEV MOCK] Bypassing Razorpay signature check in non-production environment for orderId={}", razorpayOrderId);
@@ -249,41 +289,14 @@ public class OwnerPaymentController {
                 log.warn("Subscription payment signature verification failed for user {}", userDetails.getId());
                 throw new IllegalArgumentException("Payment verification failed. Invalid signature.");
             }
-            // Double check that Razorpay recorded the expected amount and currency
-            razorpayService.verifyOrderDetails(razorpayOrderId, plan.getPrice(), "INR");
-        }
-
-        Shop shop = shopAccessValidator.getShopByOwnerId(userDetails.getId());
-        Payment payment = paymentRepository.findByProviderOrderId(razorpayOrderId)
-                .orElseThrow(() -> new IllegalArgumentException("Payment order not found"));
-
-        if (!payment.getShop().getId().equals(shop.getId())) {
-            throw new IllegalArgumentException("Payment does not belong to this shop");
-        }
-
-        if ("COMPLETED".equals(payment.getStatus())) {
-            return ResponseEntity.ok(Map.of(
-                    "status", "SUCCESS",
-                    "message", "Payment already verified",
-                    "paymentId", payment.getId()
-            ));
-        }
-
-        if (!"PENDING".equals(payment.getStatus())) {
-            throw new IllegalStateException("Payment is not in a pending state");
-        }
-
-        if (payment.getPlan() == null || !payment.getPlan().getId().equals(plan.getId())) {
-            throw new IllegalArgumentException("Payment plan mismatch. Security check failed.");
-        }
-
-        if (payment.getAmount().compareTo(plan.getPrice()) != 0) {
-            throw new IllegalArgumentException("Payment amount mismatch. Security check failed.");
+            // Verify that Razorpay recorded the exact server-initiated payment amount and currency
+            // (not a subsequently edited live plan price)
+            razorpayService.verifyOrderDetails(razorpayOrderId, payment.getAmount(), expectedCurrency);
         }
 
         payment = subscriptionService.processSuccessfulPayment(
                 userDetails.getId(),
-                plan,
+                initiatedPlan,
                 razorpayOrderId,
                 razorpayPaymentId,
                 payment

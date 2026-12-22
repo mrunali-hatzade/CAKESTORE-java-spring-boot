@@ -46,6 +46,7 @@ public class ShopAccessValidatorTest {
 
         mockSubscription = new Subscription();
         mockSubscription.setStatus(SubscriptionStatus.ACTIVE);
+        mockSubscription.setExpiryDate(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).plusDays(30));
     }
 
     @Test

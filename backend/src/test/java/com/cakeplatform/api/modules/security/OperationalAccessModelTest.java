@@ -1001,8 +1001,9 @@ public class OperationalAccessModelTest {
         succeedingSub.setExpiryDate(LocalDateTime.now().minusDays(1));
         succeedingSub.setShop(activeShop);
 
-        when(subscriptionRepository.findByStatus(SubscriptionStatus.ACTIVE))
-                .thenReturn(List.of(failingSub, succeedingSub));
+        when(subscriptionRepository.findDueExpiredActiveIdsAfter(
+                any(LocalDateTime.class), eq(0L), eq(org.springframework.data.domain.PageRequest.of(0, 100))))
+                .thenReturn(List.of(801L, 802L));
 
         // Sub 801 throws an unexpected runtime error (e.g., deadlock or DB transient error)
         doThrow(new RuntimeException("Simulated transient DB error")).when(mockSubService).expireSubscription(801L);

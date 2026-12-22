@@ -28,6 +28,9 @@ public class SalesSettlementBatch {
     @Column(name = "source_channel", nullable = false, length = 32)
     private String sourceChannel;
 
+    @Column(name = "settlement_category", length = 32)
+    private String settlementCategory;
+
     @Column(name = "payout_reference", length = 128)
     private String payoutReference;
 

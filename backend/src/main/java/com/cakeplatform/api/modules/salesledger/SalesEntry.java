@@ -81,11 +81,41 @@ public class SalesEntry {
     @Column(name = "actual_settlement_amount", nullable = false, precision = 12, scale = 2)
     private BigDecimal actualSettlementAmount = BigDecimal.ZERO;
 
+    @Column(name = "bakery_direct_collected", nullable = false, precision = 12, scale = 2)
+    private BigDecimal bakeryDirectCollected = BigDecimal.ZERO;
+
+    @Column(name = "aggregator_collected", nullable = false, precision = 12, scale = 2)
+    private BigDecimal aggregatorCollected = BigDecimal.ZERO;
+
+    @Column(name = "card_acquirer_collected", nullable = false, precision = 12, scale = 2)
+    private BigDecimal cardAcquirerCollected = BigDecimal.ZERO;
+
+    @Column(name = "expected_aggregator_settlement", nullable = false, precision = 12, scale = 2)
+    private BigDecimal expectedAggregatorSettlement = BigDecimal.ZERO;
+
+    @Column(name = "expected_card_acquirer_settlement", nullable = false, precision = 12, scale = 2)
+    private BigDecimal expectedCardAcquirerSettlement = BigDecimal.ZERO;
+
+    @Column(name = "aggregator_platform_fee_amount", nullable = false, precision = 12, scale = 2)
+    private BigDecimal aggregatorPlatformFeeAmount = BigDecimal.ZERO;
+
+    @Column(name = "aggregator_gateway_fee_amount", nullable = false, precision = 12, scale = 2)
+    private BigDecimal aggregatorGatewayFeeAmount = BigDecimal.ZERO;
+
+    @Column(name = "card_acquirer_fee_amount", nullable = false, precision = 12, scale = 2)
+    private BigDecimal cardAcquirerFeeAmount = BigDecimal.ZERO;
+
+    @Column(name = "fee_attribution_status", nullable = false, length = 32)
+    private String feeAttributionStatus = "EXPLICIT";
+
     @Column(name = "currency", nullable = false, length = 10)
     private String currency = "INR";
 
     @Column(name = "import_batch_id")
     private Long importBatchId;
+
+    @Column(name = "imported_at")
+    private Instant importedAt;
 
     @Column(name = "customer_name", length = 120)
     private String customerName;

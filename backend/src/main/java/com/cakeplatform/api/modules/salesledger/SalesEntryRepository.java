@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -19,6 +20,26 @@ public interface SalesEntryRepository extends JpaRepository<SalesEntry, Long> {
     Optional<SalesEntry> findByShopIdAndSourceOrderId(Long shopId, Long sourceOrderId);
 
     Optional<SalesEntry> findByShopIdAndSourceChannelAndExternalReference(Long shopId, String sourceChannel, String externalReference);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM SalesEntry s WHERE s.shop.id = :shopId AND s.sourceChannel = :sourceChannel AND s.externalReference = :externalReference")
+    Optional<SalesEntry> findByShopIdAndSourceChannelAndExternalReferenceWithLock(
+            @Param("shopId") Long shopId,
+            @Param("sourceChannel") String sourceChannel,
+            @Param("externalReference") String externalReference
+    );
+
+    @Query("""
+            SELECT s.externalReference FROM SalesEntry s
+            WHERE s.shop.id = :shopId
+              AND s.sourceChannel = :sourceChannel
+              AND s.externalReference IN :externalReferences
+            """)
+    List<String> findExistingExternalReferences(
+            @Param("shopId") Long shopId,
+            @Param("sourceChannel") String sourceChannel,
+            @Param("externalReferences") Collection<String> externalReferences
+    );
 
     Optional<SalesEntry> findByShopIdAndIdempotencyKey(Long shopId, String idempotencyKey);
 
@@ -84,5 +105,19 @@ public interface SalesEntryRepository extends JpaRepository<SalesEntry, Long> {
             @Param("toDate") Instant toDate,
             @Param("search") String search,
             Pageable pageable
+    );
+
+    @Query("""
+            SELECT s FROM SalesEntry s
+            LEFT JOIN FETCH s.sourceOrder
+            WHERE s.shop.id = :shopId
+              AND s.saleDate >= :startInstant
+              AND s.saleDate < :endInstant
+            ORDER BY s.saleDate DESC, s.id DESC
+            """)
+    List<SalesEntry> findByShopIdAndSaleDateWindow(
+            @Param("shopId") Long shopId,
+            @Param("startInstant") Instant startInstant,
+            @Param("endInstant") Instant endInstant
     );
 }

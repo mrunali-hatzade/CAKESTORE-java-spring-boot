@@ -87,6 +87,10 @@ class SalesLedgerPersistenceTest {
         adj.setAdjustmentType("REFUND");
         adj.setAmount(new BigDecimal("100.00"));
         adj.setReason("Partial refund");
+        adj.setRefundResponsibility("BAKERY_DIRECT");
+        adj.setIssuedBy("OWNER");
+        adj.setRefundPaymentMethod("CASH");
+        adj.setRefundedAt(java.time.Instant.now());
         adj = adjustmentRepository.saveAndFlush(adj);
         assertNotNull(adj.getId());
 

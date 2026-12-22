@@ -11,10 +11,9 @@ import com.cakeplatform.api.modules.salesledger.SalesEntryCollectionRepository;
 import com.cakeplatform.api.modules.salesledger.SalesEntryItem;
 import com.cakeplatform.api.modules.salesledger.SalesEntryItemRepository;
 import com.cakeplatform.api.modules.salesledger.SalesEntryRepository;
+import com.cakeplatform.api.modules.salesledger.SalesLedgerService;
 import com.cakeplatform.api.modules.salesledger.SalesSettlementAllocation;
 import com.cakeplatform.api.modules.salesledger.SalesSettlementAllocationRepository;
-import com.cakeplatform.api.modules.salesledger.SalesSettlementBatch;
-import com.cakeplatform.api.modules.salesledger.SalesSettlementBatchRepository;
 import com.cakeplatform.api.modules.security.ShopAccessValidator;
 import com.cakeplatform.api.modules.shop.Shop;
 import com.cakeplatform.api.modules.shop.dto.DailyDashboardDto.ChannelBreakdownItem;
@@ -32,13 +31,13 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -51,10 +50,10 @@ public class OwnerDailyDashboardService {
     private final SalesEntryRepository salesEntryRepository;
     private final SalesEntryItemRepository salesEntryItemRepository;
     private final SalesEntryCollectionRepository salesEntryCollectionRepository;
-    private final SalesSettlementBatchRepository settlementBatchRepository;
     private final SalesSettlementAllocationRepository settlementAllocationRepository;
     private final OrderRepository orderRepository;
     private final OrderPaymentTransactionRepository paymentTransactionRepository;
+    private final SalesLedgerService salesLedgerService;
 
     @Transactional(readOnly = true)
     public DailyDashboardResponse getDailyDashboard(Long ownerId, LocalDate fromDate, LocalDate toDate) {
@@ -80,31 +79,39 @@ public class OwnerDailyDashboardService {
 
         Long shopId = shop.getId();
 
-        // 1. Load all reconciled + Manual POS entries in [startInstant, endInstant)
-        List<SalesEntry> allShopEntries = salesEntryRepository
-                .findByShopIdOrderBySaleDateDescIdDesc(shopId, org.springframework.data.domain.Pageable.unpaged())
-                .getContent();
-        Set<Long> reconciledOrderIds = new HashSet<>();
-        for (SalesEntry se : allShopEntries) {
-            if (se.getSourceOrder() != null) {
-                reconciledOrderIds.add(se.getSourceOrder().getId());
-            }
-        }
+        // 1. Load SalesEntry rows in [startInstant, endInstant) (sale-date basis)
+        List<SalesEntry> windowEntries = salesEntryRepository
+                .findByShopIdAndSaleDateWindow(shopId, startInstant, endInstant);
 
-        List<SalesEntry> windowEntries = allShopEntries.stream()
-                .filter(e -> e.getSaleDate() != null
-                        && !e.getSaleDate().isBefore(startInstant)
-                        && e.getSaleDate().isBefore(endInstant))
+        // Bulk-load SalesEntryItems for active itemized POS/external entries in the window
+        List<Long> itemizedEntryIds = windowEntries.stream()
+                .filter(e -> !"VOIDED".equalsIgnoreCase(e.getStatus()) && !"CANCELLED".equalsIgnoreCase(e.getStatus()))
+                .filter(e -> e.getSourceOrder() == null && !"QUICK_TOTAL".equalsIgnoreCase(e.getEntryMode()))
+                .map(SalesEntry::getId)
                 .toList();
+        Map<Long, List<SalesEntryItem>> itemsByEntryId = itemizedEntryIds.isEmpty()
+                ? Map.of()
+                : salesEntryItemRepository
+                        .findBySalesEntryIdInAndShopIdOrderBySalesEntryIdAscIdAsc(itemizedEntryIds, shopId)
+                        .stream()
+                        .collect(Collectors.groupingBy(item -> item.getSalesEntry().getId()));
 
-        // 2. Load eligible unreconciled orders in [startUtc, endUtc)
-        List<Order> unreconciledOrders = orderRepository.findByShopIdOrderByCreatedAtDesc(shopId).stream()
-                .filter(o -> !reconciledOrderIds.contains(o.getId()))
-                .filter(o -> o.getCreatedAt() != null
-                        && !o.getCreatedAt().isBefore(startUtc)
-                        && o.getCreatedAt().isBefore(endUtc))
+        // 2. Load eligible unreconciled orders in [startUtc, endUtc) (canonical UTC)
+        List<Order> unreconciledOrders = orderRepository
+                .findUnreconciledOrdersInWindow(shopId, startUtc, endUtc)
+                .stream()
                 .filter(this::isEligibleOrder)
                 .toList();
+
+        List<Long> unreconciledOrderIds = unreconciledOrders.stream()
+                .map(Order::getId)
+                .toList();
+        Map<Long, List<OrderPaymentTransaction>> txsByOrderId = unreconciledOrderIds.isEmpty()
+                ? Map.of()
+                : paymentTransactionRepository
+                        .findByOrderIdInAndShopIdOrderByEffectiveAtAscIdAsc(unreconciledOrderIds, shopId)
+                        .stream()
+                        .collect(Collectors.groupingBy(tx -> tx.getOrder().getId()));
 
         // 3. Aggregate Sales, Refunds, Settlement & Channel/Product Breakdowns
         long activeCount = 0;
@@ -122,16 +129,22 @@ public class OwnerDailyDashboardService {
 
         BigDecimal expectedSettlement = BigDecimal.ZERO;
         BigDecimal actualSettlement = BigDecimal.ZERO;
+        BigDecimal expectedAggregatorSettlement = BigDecimal.ZERO;
+        BigDecimal expectedCardAcquirerSettlement = BigDecimal.ZERO;
+        BigDecimal actualAggregatorSettlement = BigDecimal.ZERO;
+        BigDecimal actualCardAcquirerSettlement = BigDecimal.ZERO;
         BigDecimal pendingReconciliationGatewayAmount = BigDecimal.ZERO;
         BigDecimal overRefundDiscrepancyAmount = BigDecimal.ZERO;
         BigDecimal platformFees = BigDecimal.ZERO;
         BigDecimal gatewayFees = BigDecimal.ZERO;
+        long unresolvedLegacyFeeEntryCount = 0;
 
         long quickTotalCount = 0;
         BigDecimal quickTotalGross = BigDecimal.ZERO;
 
         Map<String, ChannelAcc> channelMap = new LinkedHashMap<>();
         Map<String, ProductAcc> productMap = new LinkedHashMap<>();
+        List<Long> activeWindowEntryIds = new ArrayList<>();
 
         for (SalesEntry e : windowEntries) {
             if ("VOIDED".equalsIgnoreCase(e.getStatus()) || "CANCELLED".equalsIgnoreCase(e.getStatus())) {
@@ -139,6 +152,9 @@ public class OwnerDailyDashboardService {
                 continue;
             }
             activeCount++;
+            if (e.getId() != null) {
+                activeWindowEntryIds.add(e.getId());
+            }
             if (e.getSourceOrder() != null) {
                 onlineCount++;
             } else {
@@ -164,8 +180,17 @@ public class OwnerDailyDashboardService {
             }
 
             expectedSettlement = expectedSettlement.add(nonNull(e.getExpectedSettlementAmount()));
+            expectedAggregatorSettlement = expectedAggregatorSettlement.add(nonNull(e.getExpectedAggregatorSettlement()));
+            expectedCardAcquirerSettlement = expectedCardAcquirerSettlement.add(nonNull(e.getExpectedCardAcquirerSettlement()));
             platformFees = platformFees.add(nonNull(e.getPlatformFeeAmount()));
             gatewayFees = gatewayFees.add(nonNull(e.getGatewayFeeAmount()));
+
+            if (e.getSourceOrder() == null
+                    && "UNKNOWN_LEGACY".equalsIgnoreCase(e.getFeeAttributionStatus())
+                    && (nonNull(e.getPlatformFeeAmount()).compareTo(BigDecimal.ZERO) > 0
+                            || nonNull(e.getGatewayFeeAmount()).compareTo(BigDecimal.ZERO) > 0)) {
+                unresolvedLegacyFeeEntryCount++;
+            }
 
             String ch = e.getSourceChannel() != null ? e.getSourceChannel() : "UNKNOWN";
             channelMap.computeIfAbsent(ch, k -> new ChannelAcc()).add(gross, net);
@@ -176,7 +201,7 @@ public class OwnerDailyDashboardService {
                 quickTotalCount++;
                 quickTotalGross = quickTotalGross.add(gross);
             } else {
-                List<SalesEntryItem> items = salesEntryItemRepository.findBySalesEntryIdAndShopIdOrderByIdAsc(e.getId(), shopId);
+                List<SalesEntryItem> items = itemsByEntryId.getOrDefault(e.getId(), List.of());
                 for (SalesEntryItem item : items) {
                     String key = item.getProductId() != null
                             ? "PROD-" + item.getProductId()
@@ -195,8 +220,7 @@ public class OwnerDailyDashboardService {
             BigDecimal disc = nonNull(o.getDiscountAmount());
             BigDecimal deliv = nonNull(o.getDeliveryCharge());
 
-            List<OrderPaymentTransaction> orderTxs = paymentTransactionRepository
-                    .findByOrderIdAndShopIdOrderByEffectiveAtAscIdAsc(o.getId(), shopId);
+            List<OrderPaymentTransaction> orderTxs = txsByOrderId.getOrDefault(o.getId(), List.of());
             BigDecimal orderRefunds = orderTxs.stream()
                     .filter(t -> "REFUND".equalsIgnoreCase(t.getEntryType()))
                     .map(t -> nonNull(t.getAmount()))
@@ -241,9 +265,11 @@ public class OwnerDailyDashboardService {
         // 4. Collections Aggregation (OrderPaymentTransaction COLLECTION - CORRECTION_REVERSAL + SalesEntryCollection)
         Map<String, BigDecimal> collectionByMethod = new LinkedHashMap<>();
         List<OrderPaymentTransaction> orderCollections = paymentTransactionRepository
-                .findByOrderIdInAndShopIdOrderByEffectiveAtAscIdAsc(
-                        orderRepository.findByShopIdOrderByCreatedAtDesc(shopId).stream().map(Order::getId).toList(),
-                        shopId);
+                .findByShopIdAndEntryTypeInAndEffectiveAtRange(
+                        shopId,
+                        List.of("COLLECTION", "CORRECTION_REVERSAL"),
+                        startInstant,
+                        endInstant);
 
         Map<Long, OrderPaymentTransaction> collectionsById = new HashMap<>();
         for (OrderPaymentTransaction tx : orderCollections) {
@@ -251,12 +277,18 @@ public class OwnerDailyDashboardService {
                 collectionsById.put(tx.getId(), tx);
             }
         }
-        for (OrderPaymentTransaction tx : orderCollections) {
-            if (tx.getEffectiveAt() == null
-                    || tx.getEffectiveAt().isBefore(startInstant)
-                    || !tx.getEffectiveAt().isBefore(endInstant)) {
-                continue;
+        List<Long> missingOriginalCollectionIds = orderCollections.stream()
+                .filter(tx -> "CORRECTION_REVERSAL".equalsIgnoreCase(tx.getEntryType()))
+                .map(OrderPaymentTransaction::getOriginalCollectionId)
+                .filter(origId -> origId != null && !collectionsById.containsKey(origId))
+                .distinct()
+                .toList();
+        if (!missingOriginalCollectionIds.isEmpty()) {
+            for (OrderPaymentTransaction orig : paymentTransactionRepository.findByIdInAndShopId(missingOriginalCollectionIds, shopId)) {
+                collectionsById.put(orig.getId(), orig);
             }
+        }
+        for (OrderPaymentTransaction tx : orderCollections) {
             if ("COLLECTION".equalsIgnoreCase(tx.getEntryType())) {
                 String method = tx.getPaymentMethod() != null ? tx.getPaymentMethod() : "UNKNOWN";
                 collectionByMethod.merge(method, nonNull(tx.getAmount()), BigDecimal::add);
@@ -269,43 +301,79 @@ public class OwnerDailyDashboardService {
             }
         }
 
-        for (SalesEntry se : allShopEntries) {
-            if (se.getSourceOrder() != null) {
-                continue;
-            }
-            List<SalesEntryCollection> posCols = salesEntryCollectionRepository
-                    .findBySalesEntryIdAndShopIdOrderByCollectedAtAscIdAsc(se.getId(), shopId);
-            for (SalesEntryCollection col : posCols) {
-                if (col.getCollectedAt() == null
-                        || col.getCollectedAt().isBefore(startInstant)
-                        || !col.getCollectedAt().isBefore(endInstant)) {
-                    continue;
+        BigDecimal bakeryDirectCollected = BigDecimal.ZERO;
+        BigDecimal aggregatorCollected = BigDecimal.ZERO;
+        BigDecimal cardAcquirerCollected = BigDecimal.ZERO;
+        BigDecimal unknownLegacyCollected = BigDecimal.ZERO;
+
+        List<SalesEntryCollection> posCollections = salesEntryCollectionRepository
+                .findPosAndExternalCollectionsInWindow(shopId, startInstant, endInstant);
+        for (SalesEntryCollection col : posCollections) {
+            BigDecimal amt = nonNull(col.getAmount());
+            String method = col.getPaymentMethod() != null ? col.getPaymentMethod() : "UNKNOWN";
+            collectionByMethod.merge(method, amt, BigDecimal::add);
+
+            if (salesLedgerService.isBakeryDirectCollection(col)) {
+                bakeryDirectCollected = bakeryDirectCollected.add(amt);
+                if (salesLedgerService.isCardAcquirerCollection(col)) {
+                    cardAcquirerCollected = cardAcquirerCollected.add(amt);
                 }
-                String method = col.getPaymentMethod() != null ? col.getPaymentMethod() : "UNKNOWN";
-                collectionByMethod.merge(method, nonNull(col.getAmount()), BigDecimal::add);
+            } else if (salesLedgerService.isAggregatorCollection(col)) {
+                aggregatorCollected = aggregatorCollected.add(amt);
+            } else if (col.getCollectionSource() != null
+                    && "UNKNOWN_LEGACY".equalsIgnoreCase(col.getCollectionSource().trim())) {
+                unknownLegacyCollected = unknownLegacyCollected.add(amt);
             }
         }
 
         BigDecimal totalCollected = collectionByMethod.values().stream()
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        List<SalesSettlementBatch> batches = settlementBatchRepository
-                .findByShopIdOrderByPayoutDateDescIdDesc(shopId, org.springframework.data.domain.Pageable.unpaged())
-                .getContent();
-        for (SalesSettlementBatch batch : batches) {
-            if (batch.getPayoutDate() != null
-                    && !batch.getPayoutDate().isBefore(startInstant)
-                    && batch.getPayoutDate().isBefore(endInstant)) {
-                List<SalesSettlementAllocation> allocs = settlementAllocationRepository
-                        .findBySettlementBatchIdAndShopIdOrderByCreatedAtAscIdAsc(batch.getId(), shopId);
-                for (SalesSettlementAllocation alloc : allocs) {
-                    actualSettlement = actualSettlement.add(nonNull(alloc.getAllocatedAmount()));
+        List<SalesSettlementAllocation> payoutAllocations = settlementAllocationRepository
+                .findAllocationsByPayoutDateWindow(shopId, startInstant, endInstant);
+        for (SalesSettlementAllocation alloc : payoutAllocations) {
+            BigDecimal amt = nonNull(alloc.getAllocatedAmount());
+            actualSettlement = actualSettlement.add(amt);
+
+            String cat = alloc.getSettlementCategory();
+            if ("AGGREGATOR".equalsIgnoreCase(cat)) {
+                actualAggregatorSettlement = actualAggregatorSettlement.add(amt);
+            } else if ("CARD_ACQUIRER".equalsIgnoreCase(cat)) {
+                actualCardAcquirerSettlement = actualCardAcquirerSettlement.add(amt);
+            }
+        }
+
+        // Option B: Unbounded settlement-cohort reconciliation for active sales in the selected sale-date window.
+        BigDecimal cohortAllocatedCombined = BigDecimal.ZERO;
+        BigDecimal cohortAllocatedAggregator = BigDecimal.ZERO;
+        BigDecimal cohortAllocatedCardAcquirer = BigDecimal.ZERO;
+        if (!activeWindowEntryIds.isEmpty()) {
+            List<Object[]> cohortRows = settlementAllocationRepository
+                    .sumAllocatedBySalesEntryIdsGroupedByCategory(shopId, activeWindowEntryIds);
+            for (Object[] row : cohortRows) {
+                String cat = row[0] != null ? row[0].toString() : null;
+                BigDecimal amt = row[1] instanceof BigDecimal bd
+                        ? bd
+                        : (row[1] != null ? new BigDecimal(row[1].toString()) : BigDecimal.ZERO);
+                cohortAllocatedCombined = cohortAllocatedCombined.add(amt);
+                if ("AGGREGATOR".equalsIgnoreCase(cat)) {
+                    cohortAllocatedAggregator = cohortAllocatedAggregator.add(amt);
+                } else if ("CARD_ACQUIRER".equalsIgnoreCase(cat)) {
+                    cohortAllocatedCardAcquirer = cohortAllocatedCardAcquirer.add(amt);
                 }
             }
         }
 
-        BigDecimal outstandingSettlement = expectedSettlement.subtract(actualSettlement).max(BigDecimal.ZERO);
-        BigDecimal overSettledAmount = actualSettlement.subtract(expectedSettlement).max(BigDecimal.ZERO);
+        BigDecimal outstandingSettlement = expectedSettlement.subtract(cohortAllocatedCombined).max(BigDecimal.ZERO);
+        BigDecimal overSettledAmount = cohortAllocatedCombined.subtract(expectedSettlement).max(BigDecimal.ZERO);
+        BigDecimal outstandingAggregatorSettlement = expectedAggregatorSettlement
+                .subtract(cohortAllocatedAggregator).max(BigDecimal.ZERO);
+        BigDecimal overSettledAggregatorAmount = cohortAllocatedAggregator
+                .subtract(expectedAggregatorSettlement).max(BigDecimal.ZERO);
+        BigDecimal outstandingCardAcquirerSettlement = expectedCardAcquirerSettlement
+                .subtract(cohortAllocatedCardAcquirer).max(BigDecimal.ZERO);
+        BigDecimal overSettledCardAcquirerAmount = cohortAllocatedCardAcquirer
+                .subtract(expectedCardAcquirerSettlement).max(BigDecimal.ZERO);
 
         List<CollectionMethodItem> collectionItems = collectionByMethod.entrySet().stream()
                 .map(e -> new CollectionMethodItem(e.getKey(), e.getValue()))
@@ -349,7 +417,20 @@ public class OwnerDailyDashboardService {
                 channelItems,
                 productItems,
                 quickTotalCount,
-                quickTotalGross
+                quickTotalGross,
+                bakeryDirectCollected,
+                aggregatorCollected,
+                cardAcquirerCollected,
+                unknownLegacyCollected,
+                expectedAggregatorSettlement,
+                expectedCardAcquirerSettlement,
+                actualAggregatorSettlement,
+                actualCardAcquirerSettlement,
+                outstandingAggregatorSettlement,
+                outstandingCardAcquirerSettlement,
+                overSettledAggregatorAmount,
+                overSettledCardAcquirerAmount,
+                unresolvedLegacyFeeEntryCount
         );
     }
 

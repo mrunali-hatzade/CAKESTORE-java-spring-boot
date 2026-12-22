@@ -8,6 +8,7 @@ import com.cakeplatform.api.modules.salesledger.dto.SalesLedgerDtos.*;
 import com.cakeplatform.api.modules.security.ShopAccessValidator;
 import com.cakeplatform.api.modules.shop.Shop;
 import com.cakeplatform.api.security.CustomUserDetails;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -309,6 +310,46 @@ public class OwnerSalesLedgerController {
         return ResponseEntity.ok(new ReconcileOrdersResponseDTO(processed, skipped, failed, errors));
     }
 
+    @PostMapping("/{id}/settlement-deduction")
+    public ResponseEntity<SalesEntrySummaryDTO> recordSettlementDeduction(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @PathVariable Long id,
+            @Valid @RequestBody SettlementAdjustmentRequest request
+    ) {
+        Shop shop = shopAccessValidator.getValidShopForOwner(userDetails.getId());
+        SalesEntry updated = salesLedgerService.recordSettlementDeduction(
+                shop.getId(),
+                id,
+                request.amount(),
+                request.settlementCategory(),
+                request.settlementProvider(),
+                request.reason(),
+                request.idempotencyKey(),
+                userDetails.getUser()
+        );
+        return ResponseEntity.ok(toSummaryDTO(updated));
+    }
+
+    @PostMapping("/{id}/settlement-recovery")
+    public ResponseEntity<SalesEntrySummaryDTO> recordSettlementRecovery(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @PathVariable Long id,
+            @Valid @RequestBody SettlementAdjustmentRequest request
+    ) {
+        Shop shop = shopAccessValidator.getValidShopForOwner(userDetails.getId());
+        SalesEntry updated = salesLedgerService.recordSettlementRecovery(
+                shop.getId(),
+                id,
+                request.amount(),
+                request.settlementCategory(),
+                request.settlementProvider(),
+                request.reason(),
+                request.idempotencyKey(),
+                userDetails.getUser()
+        );
+        return ResponseEntity.ok(toSummaryDTO(updated));
+    }
+
     private SalesEntrySummaryDTO toSummaryDTO(SalesEntry e) {
         BigDecimal expected = nonNull(e.getExpectedSettlementAmount());
         BigDecimal actual = nonNull(e.getActualSettlementAmount());
@@ -331,6 +372,11 @@ public class OwnerSalesLedgerController {
                 expected,
                 actual,
                 outstanding,
+                nonNull(e.getBakeryDirectCollected()),
+                nonNull(e.getAggregatorCollected()),
+                nonNull(e.getCardAcquirerCollected()),
+                nonNull(e.getExpectedAggregatorSettlement()),
+                nonNull(e.getExpectedCardAcquirerSettlement()),
                 e.getCurrency()
         );
     }

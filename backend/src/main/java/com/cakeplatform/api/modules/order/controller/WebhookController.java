@@ -122,8 +122,12 @@ public class WebhookController {
             @RequestHeader(value = "X-Razorpay-Event-Id", required = false) String eventIdHeader,
             @RequestBody String rawPayload) {
 
-        // Validate webhook secret is not placeholder
-        if (razorpayService.getWebhookSecret() == null || razorpayService.getWebhookSecret().isBlank() || razorpayService.getWebhookSecret().contains("placeholder")) {
+        // Validate active webhook secret is not placeholder
+        String activeWebhookSecret = razorpayService.getActiveWebhookSecret();
+        if (activeWebhookSecret == null || activeWebhookSecret.isBlank()) {
+            activeWebhookSecret = razorpayService.getWebhookSecret();
+        }
+        if (activeWebhookSecret == null || activeWebhookSecret.isBlank() || activeWebhookSecret.contains("placeholder")) {
             log.error("Webhook processing rejected: Webhook secret is not configured in production.");
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Webhook configuration error");
         }
@@ -493,7 +497,7 @@ public class WebhookController {
                             // Validate Amount
                             Object amountObj = entity.get("amount");
                             long capturedAmountPaise = amountObj instanceof Number ? ((Number) amountObj).longValue() : Long.parseLong(String.valueOf(amountObj));
-                            long expectedAmountPaise = paymentToUpdate.getAmount().multiply(BigDecimal.valueOf(100)).longValue();
+                            long expectedAmountPaise = paymentToUpdate.getAmount().multiply(BigDecimal.valueOf(100)).longValueExact();
                             if (capturedAmountPaise != expectedAmountPaise) {
                                 log.warn("Webhook rejected: Amount mismatch. Expected {}, got {}", expectedAmountPaise, capturedAmountPaise);
                                 return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("Amount mismatch");
@@ -509,6 +513,10 @@ public class WebhookController {
                             if ("COMPLETED".equalsIgnoreCase(paymentToUpdate.getStatus())) {
                                 log.info("Webhook idempotency: Payment {} already COMPLETED. Skipping duplicate.", paymentToUpdate.getId());
                                 return ResponseEntity.ok("Webhook processed (idempotent, payment already completed)");
+                            }
+                            if (!"PENDING".equalsIgnoreCase(paymentToUpdate.getStatus())) {
+                                log.warn("Webhook rejected: Payment {} is in {} state, expected PENDING", paymentToUpdate.getId(), paymentToUpdate.getStatus());
+                                return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("Payment is not in a pending state");
                             }
 
                             subscriptionService.processSuccessfulPayment(

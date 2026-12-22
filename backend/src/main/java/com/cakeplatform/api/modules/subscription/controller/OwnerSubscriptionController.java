@@ -28,6 +28,12 @@ public class OwnerSubscriptionController {
         return ResponseEntity.ok(activeSub);
     }
 
+    @GetMapping("/queued")
+    public ResponseEntity<java.util.List<com.cakeplatform.api.modules.subscription.dto.QueuedSubscriptionResponse>> getQueuedSubscriptions(
+            @AuthenticationPrincipal CustomUserDetails userDetails) {
+        return ResponseEntity.ok(subscriptionService.getQueuedSubscriptions(userDetails.getId()));
+    }
+
     @PostMapping("/cancel")
     public ResponseEntity<Subscription> cancelSubscription(
             @AuthenticationPrincipal CustomUserDetails userDetails,
@@ -35,5 +41,12 @@ public class OwnerSubscriptionController {
         String reason = (request != null) ? request.getReason() : null;
         Subscription cancelledSub = subscriptionService.cancelSubscription(userDetails.getId(), reason);
         return ResponseEntity.ok(cancelledSub);
+    }
+
+    @PostMapping("/resume")
+    public ResponseEntity<Subscription> resumeSubscription(
+            @AuthenticationPrincipal CustomUserDetails userDetails) {
+        Subscription resumedSub = subscriptionService.resumeSubscription(userDetails.getId());
+        return ResponseEntity.ok(resumedSub);
     }
 }

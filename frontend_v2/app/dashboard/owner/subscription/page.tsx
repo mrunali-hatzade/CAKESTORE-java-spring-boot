@@ -21,7 +21,12 @@ import {
 import { ownerApi } from '@/lib/api/owner';
 import { paymentsService } from '@/lib/services/payments';
 import { useAuth } from '@/lib/auth/AuthContext';
-import { SubscriptionRecord, OwnerPaymentRecord } from '@/types/owner';
+import { SubscriptionRecord, QueuedSubscriptionRecord, OwnerPaymentRecord } from '@/types/owner';
+import {
+  calculateSubscriptionDaysRemaining,
+  formatSubscriptionDate,
+  isSubscriptionExpiredAt,
+} from '@/lib/utils/subscription';
 import { useOwner } from '@/context/OwnerContext';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -34,18 +39,28 @@ import { Textarea } from '@/components/ui/Textarea';
 
 export default function OwnerSubscriptionPage() {
   const { user } = useAuth();
-  const { registerRefreshHandler, shop, refreshShop, refreshDashboard } = useOwner();
+  const {
+    registerRefreshHandler,
+    shop,
+    refreshShop,
+    refreshDashboard,
+    refreshSubscription: refreshContextSubscription,
+    refreshQueuedSubscriptions: refreshContextQueuedSubscriptions,
+  } = useOwner();
   const toast = useToast();
   const [subscription, setSubscription] = useState<SubscriptionRecord | null>(null);
+  const [queuedPlans, setQueuedPlans] = useState<QueuedSubscriptionRecord[]>([]);
   const [payments, setPayments] = useState<OwnerPaymentRecord[]>([]);
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingPayments, setLoadingPayments] = useState(false);
+  const [paymentsError, setPaymentsError] = useState<string | null>(null);
   const [paymentPage, setPaymentPage] = useState(0);
   const [paymentTotalPages, setPaymentTotalPages] = useState(0);
   const [paymentTotalElements, setPaymentTotalElements] = useState(0);
   const PAYMENT_PAGE_SIZE = 10;
   const [renewing, setRenewing] = useState(false);
+  const [resuming, setResuming] = useState(false);
   const [downloadingInvoiceId, setDownloadingInvoiceId] = useState<number | null>(null);
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'yearly'>('monthly');
   const [successNotice, setSuccessNotice] = useState<string | null>(null);
@@ -61,6 +76,7 @@ export default function OwnerSubscriptionPage() {
   const fetchPayments = useCallback(async (pageToFetch?: number) => {
     const targetPage = typeof pageToFetch === 'number' ? pageToFetch : paymentPage;
     setLoadingPayments(true);
+    setPaymentsError(null);
     try {
       const res = await ownerApi.getPayments(targetPage, PAYMENT_PAGE_SIZE);
       const content = res?.content || [];
@@ -77,7 +93,7 @@ export default function OwnerSubscriptionPage() {
         setPaymentPage(fallbackPage);
       }
     } catch (err: any) {
-      console.error('Failed to load payment history', err);
+      setPaymentsError(err?.message || 'Failed to load payment history. Please try again.');
     } finally {
       setLoadingPayments(false);
     }
@@ -88,11 +104,13 @@ export default function OwnerSubscriptionPage() {
     setErrorNotice(null);
 
     try {
-      const [data, plansData] = await Promise.all([
+      const [data, queuedData, plansData] = await Promise.all([
         ownerApi.getCurrentSubscription(),
+        ownerApi.getQueuedSubscriptions().catch(() => [] as QueuedSubscriptionRecord[]),
         plansApi.getActivePlans(),
       ]);
       setSubscription(data);
+      setQueuedPlans(queuedData || []);
       setPlans(plansData || []);
 
       // Auto-select based on current subscription or first active plan
@@ -264,6 +282,35 @@ export default function OwnerSubscriptionPage() {
     }
   };
 
+  const handleResumeSubscription = async () => {
+    if (resuming) return;
+    setResuming(true);
+    setErrorNotice(null);
+
+    try {
+      const updated = await ownerApi.resumeSubscription();
+      setSubscription(updated);
+      const expiryDisplay = formatSubscriptionDate(updated?.expiryDate);
+      setSuccessNotice(
+        `Your scheduled cancellation has been reversed. Your plan remains active until ${expiryDisplay}.`
+      );
+      toast.success('Subscription cancellation reversed.');
+
+      await Promise.allSettled([
+        refreshContextSubscription?.(),
+        refreshContextQueuedSubscriptions?.(),
+        refreshShop?.(),
+        refreshDashboard?.(),
+      ]);
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to resume subscription. Please try again.';
+      setErrorNotice(msg);
+      toast.error(msg);
+    } finally {
+      setResuming(false);
+    }
+  };
+
   const scrollToPlans = () => {
     const el = document.getElementById('available-plans');
     if (el) {
@@ -273,34 +320,38 @@ export default function OwnerSubscriptionPage() {
 
   // State calculations adhering strictly to domain rules
   const isAdminWithoutShop = (user?.role === 'ROLE_ADMIN' || (user?.role as string) === 'ADMIN') && !shop;
+  const isSuspended = shop?.status === 'SUSPENDED';
+
+  const isSubExpiredByTime = Boolean(subscription?.expiryDate) && isSubscriptionExpiredAt(subscription?.expiryDate);
 
   const hasActiveSubscription = Boolean(
     subscription?.plan &&
     (subscription?.status === 'ACTIVE' ||
       subscription?.status === 'GRACE_PERIOD' ||
-      subscription?.status === 'EXPIRING_SOON')
+      subscription?.status === 'EXPIRING_SOON') &&
+    !isSubExpiredByTime
   );
 
   const isPending =
-    shop?.status === 'PENDING' ||
-    subscription?.status === 'PENDING';
+    !isSuspended &&
+    (shop?.status === 'PENDING' ||
+      subscription?.status === 'PENDING');
 
   const isExpired =
-    shop?.status === 'EXPIRED' ||
-    subscription?.status === 'EXPIRED' ||
-    subscription?.status === 'SUSPENDED' ||
-    (Boolean(subscription?.expiryDate) &&
-      !isPending &&
-      new Date(subscription!.expiryDate!).getTime() < Date.now());
+    !isSuspended &&
+    (shop?.status === 'EXPIRED' ||
+      subscription?.status === 'EXPIRED' ||
+      ((subscription?.status === 'ACTIVE' ||
+        subscription?.status === 'GRACE_PERIOD' ||
+        subscription?.status === 'EXPIRING_SOON') &&
+        isSubExpiredByTime));
 
-  const isNoPlan = !hasActiveSubscription && !isPending && !isExpired;
+  const isNoPlan = !isSuspended && !hasActiveSubscription && !isPending && !isExpired;
 
-  const daysRemaining = subscription?.expiryDate
-    ? Math.max(
-        0,
-        Math.ceil((new Date(subscription.expiryDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24))
-      )
+  const rawDaysRemaining = hasActiveSubscription
+    ? calculateSubscriptionDaysRemaining(subscription?.expiryDate)
     : null;
+  const daysRemaining = rawDaysRemaining !== null ? Math.max(0, rawDaysRemaining) : null;
 
   const filteredPlans = plans.filter((p) => p.billingCycle === billingCycle);
 
@@ -344,7 +395,7 @@ export default function OwnerSubscriptionPage() {
               </p>
             </div>
           </div>
-          <Link href="/dashboard/admin/subscriptions">
+          <Link href="/admin/plans">
             <Button size="sm" variant="outline" className="shrink-0 bg-white border-indigo-200 hover:bg-indigo-100/50 text-indigo-700">
               Admin Plan Manager
             </Button>
@@ -372,6 +423,21 @@ export default function OwnerSubscriptionPage() {
           >
             Activate Now
           </Button>
+        </div>
+      )}
+
+      {/* Suspended Shop Notice */}
+      {isSuspended && !isAdminWithoutShop && (
+        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold text-sm">Bakery Account Suspended by Administration</p>
+              <p className="text-rose-800 text-[11px] mt-0.5 leading-relaxed">
+                Self-service subscription renewals and payments are disabled while your bakery is suspended. Renewing a plan does not remove an administrative suspension; please contact support. You may still cancel an active subscription below.
+              </p>
+            </div>
+          </div>
         </div>
       )}
 
@@ -421,34 +487,43 @@ export default function OwnerSubscriptionPage() {
               <p className="font-semibold text-sm">Subscription Scheduled for Cancellation</p>
               <p className="text-amber-800 text-[11px] mt-0.5 leading-relaxed">
                 Your cancellation request was recorded on{' '}
-                {new Date(subscription.cancelledAt).toLocaleDateString('en-IN', {
-                  day: 'numeric',
-                  month: 'short',
-                  year: 'numeric',
-                })}
+                {formatSubscriptionDate(subscription.cancelledAt)}
                 {subscription.cancellationReason ? ` ("${subscription.cancellationReason}")` : ''}.{' '}
                 Your storefront, custom domain, and paid entitlements remain fully active until your billing cycle ends on{' '}
                 <span className="font-semibold">
                   {subscription.expiryDate
-                    ? new Date(subscription.expiryDate).toLocaleDateString('en-IN', {
-                        day: 'numeric',
-                        month: 'short',
-                        year: 'numeric',
-                      })
+                    ? formatSubscriptionDate(subscription.expiryDate)
                     : 'your current expiry date'}
                 </span>
                 . Cancellation prevents future renewal; it does not issue an immediate refund.
               </p>
             </div>
           </div>
-          <Button
-            size="sm"
-            onClick={() => handleRenewPayment()}
-            isLoading={renewing}
-            className="shrink-0 bg-brand-plum hover:bg-brand-plum/90 text-white"
-          >
-            Renew / Extend Now
-          </Button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {hasActiveSubscription && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={handleResumeSubscription}
+                isLoading={resuming}
+                disabled={resuming}
+                className="bg-white border-amber-300 text-amber-900 hover:bg-amber-100"
+              >
+                Resume Subscription
+              </Button>
+            )}
+            {!isSuspended && (
+              <Button
+                size="sm"
+                onClick={() => handleRenewPayment()}
+                isLoading={renewing}
+                disabled={renewing}
+                className="bg-brand-plum hover:bg-brand-plum/90 text-white"
+              >
+                Renew / Extend Now
+              </Button>
+            )}
+          </div>
         </div>
       )}
 
@@ -456,10 +531,12 @@ export default function OwnerSubscriptionPage() {
       <div className="bg-white rounded-3xl p-6 sm:p-8 border border-brand-plum/30 shadow-card relative overflow-hidden">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-2">
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <Badge
                 variant={
-                  hasActiveSubscription
+                  isSuspended
+                    ? 'error'
+                    : hasActiveSubscription
                     ? subscription?.cancelledAt
                       ? 'warning'
                       : subscription?.status === 'EXPIRING_SOON'
@@ -473,7 +550,11 @@ export default function OwnerSubscriptionPage() {
                 }
                 size="md"
               >
-                {hasActiveSubscription
+                {isSuspended
+                  ? hasActiveSubscription
+                    ? 'Suspended (Plan Active)'
+                    : 'Shop Suspended'
+                  : hasActiveSubscription
                   ? subscription?.cancelledAt
                     ? 'Pending Cancellation'
                     : subscription?.status === 'EXPIRING_SOON'
@@ -497,12 +578,35 @@ export default function OwnerSubscriptionPage() {
             <h2 className="text-2xl font-bold font-serif text-owner-heading">
               {hasActiveSubscription
                 ? subscription?.plan?.name || 'Pro Baker Studio Suite'
+                : isSuspended
+                ? 'Bakery Account Suspended'
                 : isPending
                 ? 'License Activation Required'
                 : isExpired
                 ? 'License Renewal Required'
                 : 'No Active Subscription'}
             </h2>
+            {hasActiveSubscription && (subscription?.startDate || subscription?.expiryDate) && (
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-owner-muted pt-0.5">
+                {subscription?.startDate && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Calendar className="w-3.5 h-3.5 text-brand-plum" />
+                    <span>
+                      Started: <strong className="text-owner-heading">{formatSubscriptionDate(subscription.startDate)}</strong>
+                    </span>
+                  </span>
+                )}
+                {subscription?.expiryDate && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Calendar className="w-3.5 h-3.5 text-brand-plum" />
+                    <span>
+                      {subscription?.cancelledAt ? 'Active Until' : 'Expires'}:{' '}
+                      <strong className="text-owner-heading">{formatSubscriptionDate(subscription.expiryDate)}</strong>
+                    </span>
+                  </span>
+                )}
+              </div>
+            )}
             <p className="text-xs text-owner-muted max-w-xl leading-relaxed">
               {hasActiveSubscription
                 ? subscription?.cancelledAt
@@ -532,14 +636,27 @@ export default function OwnerSubscriptionPage() {
                 <Button
                   onClick={() => handleRenewPayment()}
                   isLoading={renewing}
+                  disabled={isSuspended || renewing}
+                  title={isSuspended ? 'Renewals are disabled while your bakery is suspended' : undefined}
                   size="lg"
                   className="gap-2 shadow-soft"
                 >
                   <Zap className="w-4 h-4" />
-                  <span>Extend License</span>
+                  <span>{isSuspended ? 'Renewal Blocked (Suspended)' : 'Extend License'}</span>
                 </Button>
 
-                {!subscription?.cancelledAt && (
+                {subscription?.cancelledAt ? (
+                  <Button
+                    onClick={handleResumeSubscription}
+                    isLoading={resuming}
+                    disabled={resuming}
+                    variant="outline"
+                    size="lg"
+                    className="border-amber-300 text-amber-900 hover:bg-amber-50"
+                  >
+                    Resume Subscription
+                  </Button>
+                ) : (
                   <Button
                     onClick={() => {
                       setCancelError(null);
@@ -591,6 +708,67 @@ export default function OwnerSubscriptionPage() {
         </div>
       </div>
 
+      {/* Queued Upcoming Plan(s) Card */}
+      {queuedPlans.length > 0 && (
+        <div className="bg-white rounded-3xl p-6 border border-owner-border shadow-soft space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <Badge variant="warning" size="sm">Queued</Badge>
+                <h3 className="font-serif font-bold text-lg text-owner-heading">
+                  Upcoming Scheduled Plan{queuedPlans.length > 1 ? 's' : ''}
+                </h3>
+              </div>
+              <p className="text-xs text-owner-muted mt-1">
+                Your current plan remains active until{' '}
+                <strong className="text-owner-heading">
+                  {formatSubscriptionDate(queuedPlans[0].startDate || subscription?.expiryDate)}
+                </strong>
+                , when your queued plan will activate automatically with no additional charge.
+              </p>
+            </div>
+          </div>
+
+          <div className="divide-y divide-owner-border border-t border-owner-border/70">
+            {queuedPlans.map((q) => (
+              <div
+                key={q.id}
+                className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold text-sm text-owner-heading">
+                      {q.planName || 'Scheduled Studio Plan'}
+                    </span>
+                    <Badge variant="default" size="sm">Scheduled</Badge>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-owner-muted">
+                    <span>
+                      Effective Start:{' '}
+                      <strong className="text-owner-heading">{formatSubscriptionDate(q.startDate)}</strong>
+                    </span>
+                    <span>
+                      Expected Expiry:{' '}
+                      <strong className="text-owner-heading">{formatSubscriptionDate(q.expiryDate)}</strong>
+                    </span>
+                  </div>
+                </div>
+                {q.price != null && (
+                  <div className="text-left sm:text-right shrink-0">
+                    <p className="text-base font-bold font-serif text-brand-espresso">
+                      ₹{Number(q.price).toLocaleString('en-IN')}
+                    </p>
+                    {q.billingCycle && (
+                      <p className="text-[11px] text-owner-muted lowercase">/{q.billingCycle}</p>
+                    )}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Billing Cycle Toggle */}
       <div id="available-plans" className="flex items-center justify-between pt-4 scroll-mt-6">
         <div>
@@ -601,6 +779,7 @@ export default function OwnerSubscriptionPage() {
         <div className="inline-flex p-1 rounded-2xl bg-white border border-owner-border shadow-soft">
           <button
             type="button"
+            aria-pressed={billingCycle === 'monthly'}
             onClick={() => setBillingCycle('monthly')}
             className={`px-4 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
               billingCycle === 'monthly'
@@ -612,6 +791,7 @@ export default function OwnerSubscriptionPage() {
           </button>
           <button
             type="button"
+            aria-pressed={billingCycle === 'yearly'}
             onClick={() => setBillingCycle('yearly')}
             className={`flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
               billingCycle === 'yearly'
@@ -693,11 +873,14 @@ export default function OwnerSubscriptionPage() {
                   <Button
                     onClick={() => handleRenewPayment(plan.planId)}
                     isLoading={renewing}
+                    disabled={isSuspended || renewing}
                     className="w-full"
                     size="sm"
                     variant={isCurrentPlan ? 'primary' : 'outline'}
                   >
-                    {isCurrentPlan
+                    {isSuspended
+                      ? 'Unavailable While Suspended'
+                      : isCurrentPlan
                       ? isPending
                         ? 'Activate Bakery'
                         : isExpired
@@ -735,6 +918,16 @@ export default function OwnerSubscriptionPage() {
             <div className="p-8 text-center text-xs text-owner-muted">
               Loading payment history...
             </div>
+          ) : paymentsError ? (
+            <div className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-rose-50/70 text-rose-800 text-xs">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>{paymentsError}</span>
+              </div>
+              <Button size="sm" variant="outline" onClick={() => fetchPayments(paymentPage)}>
+                Retry
+              </Button>
+            </div>
           ) : payments.length === 0 ? (
             <div className="p-10 text-center space-y-3">
               <div className="w-12 h-12 rounded-2xl bg-owner-canvas mx-auto flex items-center justify-center text-owner-muted">
@@ -766,7 +959,7 @@ export default function OwnerSubscriptionPage() {
                     const isFailed = statusUpper === 'FAILED';
                     const dateStr = p.paidAt || p.createdAt;
                     const formattedDate = dateStr
-                      ? new Date(dateStr).toLocaleDateString('en-IN', {
+                      ? formatSubscriptionDate(dateStr, {
                           day: 'numeric',
                           month: 'short',
                           year: 'numeric',
@@ -804,7 +997,12 @@ export default function OwnerSubscriptionPage() {
                           {isCompleted ? (
                             <Badge variant="success" size="sm">Completed</Badge>
                           ) : isFailed ? (
-                            <Badge variant="error" size="sm">Failed</Badge>
+                            <div className="space-y-1">
+                              <Badge variant="error" size="sm">Failed</Badge>
+                              {p.failureReason && (
+                                <p className="text-[11px] text-rose-700 max-w-xs">{p.failureReason}</p>
+                              )}
+                            </div>
                           ) : (
                             <Badge variant="warning" size="sm">Pending</Badge>
                           )}

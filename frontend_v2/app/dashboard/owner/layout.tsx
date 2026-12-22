@@ -13,7 +13,7 @@ import { useAuth } from '@/lib/auth/AuthContext';
 import { OwnerProvider, useOwner } from '@/context/OwnerContext';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
-import { getSubscriptionHeaderInfo } from '@/lib/utils/subscription';
+import { getSubscriptionHeaderInfo, isSubscriptionExpiredAt } from '@/lib/utils/subscription';
 import NotificationBell from '@/components/owner/NotificationBell';
 import OwnerFeedbackModal from '@/components/owner/OwnerFeedbackModal';
 import { OwnerCommandPalette } from '@/components/owner/OwnerCommandPalette';
@@ -54,7 +54,12 @@ function OwnerLayoutContent({ children }: { children: ReactNode }) {
     // EXPIRED: Under approved lifecycle domain rules (Domain 3 & Domain 6), expired owners
     // retain access to in-progress order fulfillment and order history (/orders).
     // All other operational routes (overview, products, gallery, delivery slots, analytics, etc.) remain locked.
-    if (shop.status === 'EXPIRED') {
+    const isSubExpired =
+      subscription?.status === 'EXPIRED' ||
+      ((subscription?.status === 'ACTIVE' || subscription?.status === 'EXPIRING_SOON' || subscription?.status === 'GRACE_PERIOD') &&
+        isSubscriptionExpiredAt(subscription?.expiryDate));
+
+    if (shop.status === 'EXPIRED' || isSubExpired) {
       if (pathname.includes('/orders')) {
         return false;
       }
@@ -62,7 +67,10 @@ function OwnerLayoutContent({ children }: { children: ReactNode }) {
     }
 
     if (shop.status === 'INACTIVE') {
-      const isSubActive = subscription?.status === 'ACTIVE' && Boolean(subscription?.expiryDate && new Date(subscription.expiryDate).getTime() > Date.now());
+      const isSubActive =
+        (subscription?.status === 'ACTIVE' || subscription?.status === 'EXPIRING_SOON' || subscription?.status === 'GRACE_PERIOD') &&
+        Boolean(subscription?.expiryDate) &&
+        !isSubscriptionExpiredAt(subscription?.expiryDate);
       // If subscription is expired or missing, allow orders access for fulfillment/history, lock other areas
       if (!isSubActive) {
         if (pathname.includes('/orders')) {
@@ -128,6 +136,8 @@ function OwnerLayoutContent({ children }: { children: ReactNode }) {
     { label: 'Storefront Website', href: '/dashboard/owner/website', icon: Globe },
     { label: 'Analytics', href: '/dashboard/owner/analytics', icon: BarChart3 },
     { label: 'Sales Ledger', href: '/dashboard/owner/sales-ledger', icon: BookOpen },
+    { label: 'Sales Imports', href: '/dashboard/owner/sales-imports', icon: Globe },
+    { label: 'External Orders', href: '/dashboard/owner/external-orders', icon: ShoppingBag },
     { label: 'Manual POS', href: '/dashboard/owner/pos', icon: Calculator },
     { label: 'Coupons', href: '/dashboard/owner/coupons', icon: Tag },
     { label: 'Customers', href: '/dashboard/owner/customers', icon: Users },

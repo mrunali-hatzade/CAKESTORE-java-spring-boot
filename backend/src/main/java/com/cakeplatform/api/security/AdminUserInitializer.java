@@ -83,8 +83,18 @@ public class AdminUserInitializer implements ApplicationRunner {
         if (!ids.isEmpty()) {
             Long shopId = ids.get(0);
             jdbcTemplate.update("UPDATE shops SET is_deleted = false, status = 'ACTIVE' WHERE id = ?", shopId);
-            jdbcTemplate.update("UPDATE subscriptions SET status = 'ACTIVE', expiry_date = ? WHERE shop_id = ?", 
+            // Only reactivate the single latest subscription row so historical EXPIRED/PENDING rows
+            // never collide with partial unique index uq_subscriptions_one_active_per_shop.
+            int activeUpdated = jdbcTemplate.update(
+                    "UPDATE subscriptions SET status = 'ACTIVE', expiry_date = ? " +
+                    "WHERE id = (SELECT id FROM subscriptions WHERE shop_id = ? AND status = 'ACTIVE' ORDER BY created_at DESC, id DESC LIMIT 1)",
                     LocalDateTime.now().plusMonths(1), shopId);
+            if (activeUpdated == 0) {
+                jdbcTemplate.update(
+                        "UPDATE subscriptions SET status = 'ACTIVE', expiry_date = ? " +
+                        "WHERE id = (SELECT id FROM subscriptions WHERE shop_id = ? ORDER BY created_at DESC, id DESC LIMIT 1)",
+                        LocalDateTime.now().plusMonths(1), shopId);
+            }
             return;
         }
 

@@ -32,8 +32,12 @@ public class ShopStatusManager {
 
         @Transactional
     public void activateShop(Long shopId, Long actorUserId) {
-        // Enforce Subscription Paywall: Admin cannot manually activate an EXPIRED shop without a payment
-        boolean hasActiveSubscription = subscriptionRepository.findFirstByShopIdAndStatusOrderByCreatedAtDesc(shopId, com.cakeplatform.api.modules.subscription.SubscriptionStatus.ACTIVE).isPresent();
+        // Enforce Subscription Paywall: Admin cannot manually activate a shop without an unexpired ACTIVE subscription
+        java.time.LocalDateTime now = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC);
+        boolean hasActiveSubscription = subscriptionRepository
+                .findFirstByShopIdAndStatusOrderByCreatedAtDesc(shopId, com.cakeplatform.api.modules.subscription.SubscriptionStatus.ACTIVE)
+                .filter(sub -> sub.getExpiryDate() != null && sub.getExpiryDate().isAfter(now))
+                .isPresent();
         if (!hasActiveSubscription) {
             throw new RuntimeException("Cannot activate shop: This bakery does not have an active subscription. They must pay to automatically activate.");
         }

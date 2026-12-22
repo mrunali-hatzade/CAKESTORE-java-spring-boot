@@ -1,7 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode, useRef } from 'react';
-import { ShopSettings, SubscriptionRecord, OwnerDashboardStats } from '@/types/owner';
+import { ShopSettings, SubscriptionRecord, QueuedSubscriptionRecord, OwnerDashboardStats } from '@/types/owner';
 import { ownerApi } from '@/lib/api/owner';
 import { notificationsApi } from '@/lib/api/notifications';
 import { useAuth } from '@/lib/auth/AuthContext';
@@ -13,6 +13,9 @@ interface OwnerContextType {
   subscription: SubscriptionRecord | null;
   isLoadingSubscription: boolean;
   refreshSubscription: () => Promise<SubscriptionRecord | null>;
+  queuedSubscriptions: QueuedSubscriptionRecord[];
+  isLoadingQueuedSubscriptions: boolean;
+  refreshQueuedSubscriptions: () => Promise<QueuedSubscriptionRecord[]>;
   isRefreshing: boolean;
   refreshStatus: 'idle' | 'refreshing' | 'updated' | 'warning' | 'error';
   refreshError: string | null;
@@ -41,6 +44,8 @@ export function OwnerProvider({ children }: { children: ReactNode }) {
   const [isLoadingShop, setIsLoadingShop] = useState(true);
   const [subscription, setSubscription] = useState<SubscriptionRecord | null>(null);
   const [isLoadingSubscription, setIsLoadingSubscription] = useState(true);
+  const [queuedSubscriptions, setQueuedSubscriptions] = useState<QueuedSubscriptionRecord[]>([]);
+  const [isLoadingQueuedSubscriptions, setIsLoadingQueuedSubscriptions] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [refreshStatus, setRefreshStatus] = useState<'idle' | 'refreshing' | 'updated' | 'warning' | 'error'>('idle');
   const [refreshError, setRefreshError] = useState<string | null>(null);
@@ -128,6 +133,17 @@ export function OwnerProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const fetchQueuedSubscriptions = useCallback(async (throwOnError = false): Promise<QueuedSubscriptionRecord[]> => {
+    try {
+      const data = await ownerApi.getQueuedSubscriptions();
+      setQueuedSubscriptions(data);
+      return data;
+    } catch (err) {
+      if (throwOnError) throw err;
+      return [];
+    }
+  }, []);
+
   const fetchSidebarCounts = useCallback(async (throwOnError = false): Promise<void> => {
     try {
       const summary = await notificationsApi.getUnreadSummary();
@@ -153,18 +169,22 @@ export function OwnerProvider({ children }: { children: ReactNode }) {
     if (!authLoading && isAuthenticated) {
       setIsLoadingShop(true);
       setIsLoadingSubscription(true);
+      setIsLoadingQueuedSubscriptions(true);
       setIsLoadingStats(true);
       Promise.allSettled([
         fetchShop().finally(() => setIsLoadingShop(false)),
         fetchSubscription().finally(() => setIsLoadingSubscription(false)),
+        fetchQueuedSubscriptions().finally(() => setIsLoadingQueuedSubscriptions(false)),
         fetchSidebarCounts(),
         fetchDashboardStats().finally(() => setIsLoadingStats(false)),
       ]);
     } else if (!authLoading && !isAuthenticated) {
       setShop(null);
       setSubscription(null);
+      setQueuedSubscriptions([]);
       setIsLoadingShop(false);
       setIsLoadingSubscription(false);
+      setIsLoadingQueuedSubscriptions(false);
       setPendingOrdersCount(0);
       setPendingCustomCakesCount(0);
       setPendingInquiriesCount(0);
@@ -173,7 +193,7 @@ export function OwnerProvider({ children }: { children: ReactNode }) {
       setDashboardStats(null);
       setIsLoadingStats(false);
     }
-  }, [authLoading, isAuthenticated, fetchShop, fetchSubscription, fetchSidebarCounts, fetchDashboardStats]);
+  }, [authLoading, isAuthenticated, fetchShop, fetchSubscription, fetchQueuedSubscriptions, fetchSidebarCounts, fetchDashboardStats]);
 
   // Periodic live background poll for sidebar badges every 20s
   useEffect(() => {
@@ -200,6 +220,7 @@ export function OwnerProvider({ children }: { children: ReactNode }) {
 
       fetchShop().catch(() => {});
       fetchSubscription().catch(() => {});
+      fetchQueuedSubscriptions().catch(() => {});
       fetchSidebarCounts().catch(() => {});
       const handlers = Array.from(handlersRef.current);
       if (handlers.length > 0) {
@@ -216,7 +237,7 @@ export function OwnerProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('focus', handleVisibilityOrFocus);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
     };
-  }, [isAuthenticated, authLoading, fetchShop, fetchSubscription, fetchSidebarCounts]);
+  }, [isAuthenticated, authLoading, fetchShop, fetchSubscription, fetchQueuedSubscriptions, fetchSidebarCounts]);
 
   const updateShop = useCallback((newShop: ShopSettings) => {
     setShop(newShop);
@@ -234,10 +255,11 @@ export function OwnerProvider({ children }: { children: ReactNode }) {
     await coordinatorRef.current!.refresh([
       { name: 'Shop Profile', promise: fetchShop(true) },
       { name: 'Subscription', promise: fetchSubscription(true) },
+      { name: 'Queued Subscriptions', promise: fetchQueuedSubscriptions(true) },
       { name: 'Notifications & Badges', promise: fetchSidebarCounts(true) },
       { name: 'Dashboard Stats', promise: fetchDashboardStats(true) },
     ]);
-  }, [fetchShop, fetchSubscription, fetchSidebarCounts, fetchDashboardStats]);
+  }, [fetchShop, fetchSubscription, fetchQueuedSubscriptions, fetchSidebarCounts, fetchDashboardStats]);
 
   const setOperationalStatus = useCallback(async (enabled: boolean): Promise<void> => {
     const updated = await ownerApi.updateOperationalStatus(enabled);
@@ -254,6 +276,9 @@ export function OwnerProvider({ children }: { children: ReactNode }) {
         subscription,
         isLoadingSubscription,
         refreshSubscription: fetchSubscription,
+        queuedSubscriptions,
+        isLoadingQueuedSubscriptions,
+        refreshQueuedSubscriptions: fetchQueuedSubscriptions,
         isRefreshing,
         refreshStatus,
         refreshError,

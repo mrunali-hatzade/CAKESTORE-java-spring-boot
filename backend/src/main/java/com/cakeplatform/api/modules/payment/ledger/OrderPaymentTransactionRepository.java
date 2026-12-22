@@ -119,4 +119,21 @@ public interface OrderPaymentTransactionRepository extends JpaRepository<OrderPa
             @Param("start") java.time.Instant start,
             @Param("end") java.time.Instant end
     );
+
+    @Query("SELECT t FROM OrderPaymentTransaction t " +
+           "WHERE t.shop.id = :shopId " +
+           "AND t.entryType IN :entryTypes " +
+           "AND t.effectiveAt >= :start AND t.effectiveAt < :end " +
+           "ORDER BY t.effectiveAt ASC, t.id ASC")
+    List<OrderPaymentTransaction> findByShopIdAndEntryTypeInAndEffectiveAtRange(
+            @Param("shopId") Long shopId,
+            @Param("entryTypes") java.util.Collection<String> entryTypes,
+            @Param("start") java.time.Instant start,
+            @Param("end") java.time.Instant end
+    );
+
+    List<OrderPaymentTransaction> findByIdInAndShopId(
+            java.util.Collection<Long> ids,
+            Long shopId
+    );
 }

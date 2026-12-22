@@ -90,6 +90,7 @@ class ManualPosPersistenceTest {
         cash.setShop(shop);
         cash.setSalesEntry(entry);
         cash.setPaymentMethod("CASH");
+        cash.setCollectionSource("BAKERY_DIRECT");
         cash.setAmount(new BigDecimal("500.00"));
         cash.setRecordedByUser(owner);
         cash.setIdempotencyKey("COL-CASH-1");
@@ -99,6 +100,7 @@ class ManualPosPersistenceTest {
         upi.setShop(shop);
         upi.setSalesEntry(entry);
         upi.setPaymentMethod("UPI");
+        upi.setCollectionSource("BAKERY_DIRECT");
         upi.setAmount(new BigDecimal("300.00"));
         upi.setPaymentReference("UPI-REF-123");
         upi.setRecordedByUser(owner);
@@ -150,6 +152,7 @@ class ManualPosPersistenceTest {
         c1.setShop(shop);
         c1.setSalesEntry(entry);
         c1.setPaymentMethod("CARD");
+        c1.setCollectionSource("BAKERY_DIRECT");
         c1.setAmount(new BigDecimal("650.00"));
         c1.setIdempotencyKey("DUP-COL-KEY");
         salesEntryCollectionRepository.saveAndFlush(c1);
@@ -158,6 +161,7 @@ class ManualPosPersistenceTest {
         c2.setShop(shop);
         c2.setSalesEntry(entry);
         c2.setPaymentMethod("CARD");
+        c2.setCollectionSource("BAKERY_DIRECT");
         c2.setAmount(new BigDecimal("650.00"));
         c2.setIdempotencyKey("DUP-COL-KEY");
 

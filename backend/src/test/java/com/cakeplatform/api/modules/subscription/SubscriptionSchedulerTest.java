@@ -1,18 +1,29 @@
 package com.cakeplatform.api.modules.subscription;
 
-import com.cakeplatform.api.modules.notification.NotificationService;
 import com.cakeplatform.api.modules.notification.AdminNotificationService;
+import com.cakeplatform.api.modules.notification.NotificationRepository;
+import com.cakeplatform.api.modules.notification.NotificationService;
+import com.cakeplatform.api.modules.notification.NotificationType;
 import com.cakeplatform.api.modules.shop.Shop;
-import org.junit.jupiter.api.BeforeEach;
+import com.cakeplatform.api.modules.user.User;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.test.util.ReflectionTestUtils;
 
+import java.lang.reflect.Method;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -20,123 +31,117 @@ class SubscriptionSchedulerTest {
 
     @Mock
     private SubscriptionRepository subscriptionRepository;
-    
+
     @Mock
     private SubscriptionService subscriptionService;
-    
+
     @Mock
     private NotificationService notificationService;
-    
+
     @Mock
     private AdminNotificationService adminNotificationService;
+
+    @Mock
+    private NotificationRepository notificationRepository;
 
     @InjectMocks
     private SubscriptionScheduler subscriptionScheduler;
 
-    @BeforeEach
-    void setUp() {
+    @Test
+    void testSchedulesConfiguredCorrectly() throws NoSuchMethodException {
+        Method expiryMethod = SubscriptionScheduler.class.getMethod("processSubscriptionExpiries");
+        Scheduled expiryScheduled = expiryMethod.getAnnotation(Scheduled.class);
+        assertNotNull(expiryScheduled);
+        assertEquals("0 */5 * * * ?", expiryScheduled.cron());
+        assertEquals("UTC", expiryScheduled.zone());
+
+        Method reminderMethod = SubscriptionScheduler.class.getMethod("sendDailyExpiryReminders");
+        Scheduled reminderScheduled = reminderMethod.getAnnotation(Scheduled.class);
+        assertNotNull(reminderScheduled);
+        assertEquals("0 0 0 * * ?", reminderScheduled.cron());
+        assertEquals("UTC", reminderScheduled.zone());
     }
 
     @Test
-    void testSchedulerProcessesActiveSubscriptionsAndExpires() {
-        Subscription activeToDie = new Subscription();
-        activeToDie.setId(10L);
-        activeToDie.setStatus(SubscriptionStatus.ACTIVE);
-        activeToDie.setExpiryDate(LocalDateTime.now().minusDays(1)); // expired
-        Shop shop = new Shop();
-        shop.setId(1L);
-        activeToDie.setShop(shop);
+    void testBoundedBatchingAndFailureIsolation() {
+        List<Long> batch1 = new ArrayList<>();
+        for (long i = 1; i <= SubscriptionScheduler.BATCH_SIZE; i++) {
+            batch1.add(i);
+        }
+        List<Long> batch2 = List.of(101L, 102L);
 
-        Subscription activeToLive = new Subscription();
-        activeToLive.setId(20L);
-        activeToLive.setStatus(SubscriptionStatus.ACTIVE);
-        activeToLive.setExpiryDate(LocalDateTime.now().plusDays(20)); // not expiring
-        activeToLive.setShop(shop);
+        when(subscriptionRepository.findDueExpiredActiveIdsAfter(any(LocalDateTime.class), eq(0L), eq(PageRequest.of(0, SubscriptionScheduler.BATCH_SIZE))))
+                .thenReturn(batch1);
+        when(subscriptionRepository.findDueExpiredActiveIdsAfter(any(LocalDateTime.class), eq(100L), eq(PageRequest.of(0, SubscriptionScheduler.BATCH_SIZE))))
+                .thenReturn(batch2);
+        when(subscriptionRepository.findDueQueuedPendingIdsAfter(any(LocalDateTime.class), eq(0L), eq(PageRequest.of(0, SubscriptionScheduler.BATCH_SIZE))))
+                .thenReturn(List.of(201L));
 
-        when(subscriptionRepository.findByStatus(SubscriptionStatus.ACTIVE))
-                .thenReturn(List.of(activeToDie, activeToLive));
+        doThrow(new RuntimeException("Simulated DB error on sub 1")).when(subscriptionService).expireSubscription(1L);
 
         subscriptionScheduler.processSubscriptionExpiries();
 
-        // Verify only ACTIVE subscriptions were requested
-        verify(subscriptionRepository).findByStatus(SubscriptionStatus.ACTIVE);
-        // Verify we no longer use findAll()
-        verify(subscriptionRepository, never()).findAll();
-        
-        // Verify expiration behavior remains unchanged
-        verify(subscriptionService).expireSubscription(10L);
-        verify(subscriptionService, never()).expireSubscription(20L);
+        verify(subscriptionService).expireSubscription(1L);
+        verify(subscriptionService).expireSubscription(100L);
+        verify(subscriptionService).expireSubscription(101L);
+        verify(subscriptionService).expireSubscription(102L);
+        verify(subscriptionService).activateDueQueuedSubscription(201L);
     }
 
     @Test
-    void testRenewalRemindersSuppressedForCancelledSubscriptions() {
+    void testDailyRemindersSuppressCancelledAndDeduplicate() {
+        ReflectionTestUtils.setField(subscriptionScheduler, "notificationRepository", notificationRepository);
+
         Shop shop = new Shop();
         shop.setId(1L);
         shop.setBusinessName("Sweet Delights");
-        com.cakeplatform.api.modules.user.User owner = new com.cakeplatform.api.modules.user.User();
+        User owner = new User();
         owner.setId(99L);
         shop.setOwner(owner);
 
-        // Sub 1: 3 days remaining, cancelledAt is SET -> Should NOT receive reminder
+        LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC);
+
         Subscription cancelledExpiring = new Subscription();
         cancelledExpiring.setId(30L);
         cancelledExpiring.setStatus(SubscriptionStatus.ACTIVE);
-        cancelledExpiring.setExpiryDate(LocalDateTime.now().plusDays(3));
-        cancelledExpiring.setCancelledAt(LocalDateTime.now().minusDays(2));
+        cancelledExpiring.setExpiryDate(nowUtc.plusDays(3).plusHours(1));
+        cancelledExpiring.setCancelledAt(nowUtc.minusDays(2));
         cancelledExpiring.setShop(shop);
 
-        // Sub 2: 3 days remaining, cancelledAt is NULL -> SHOULD receive reminder
         Subscription activeExpiring = new Subscription();
         activeExpiring.setId(31L);
         activeExpiring.setStatus(SubscriptionStatus.ACTIVE);
-        activeExpiring.setExpiryDate(LocalDateTime.now().plusDays(3));
+        activeExpiring.setExpiryDate(nowUtc.plusDays(3).plusHours(1));
         activeExpiring.setCancelledAt(null);
         activeExpiring.setShop(shop);
 
-        when(subscriptionRepository.findByStatus(SubscriptionStatus.ACTIVE))
-                .thenReturn(List.of(cancelledExpiring, activeExpiring));
+        Subscription alreadyReminded = new Subscription();
+        alreadyReminded.setId(32L);
+        alreadyReminded.setStatus(SubscriptionStatus.ACTIVE);
+        alreadyReminded.setExpiryDate(nowUtc.plusDays(3).plusHours(1));
+        alreadyReminded.setCancelledAt(null);
+        alreadyReminded.setShop(shop);
 
-        subscriptionScheduler.processSubscriptionExpiries();
+        when(subscriptionRepository.findByStatus(SubscriptionStatus.ACTIVE, PageRequest.of(0, SubscriptionScheduler.BATCH_SIZE)))
+                .thenReturn(new PageImpl<>(List.of(cancelledExpiring, activeExpiring, alreadyReminded)));
+        when(notificationRepository.existsByRecipientIdAndTypeAndReferenceIdAndMessageContaining(
+                eq(99L), eq(NotificationType.SUBSCRIPTION_EXPIRING), eq("31"), eq("in 3 days")))
+                .thenReturn(false);
+        when(notificationRepository.existsByRecipientIdAndTypeAndReferenceIdAndMessageContaining(
+                eq(99L), eq(NotificationType.SUBSCRIPTION_EXPIRING), eq("32"), eq("in 3 days")))
+                .thenReturn(true);
 
-        // Sub 2 (active) receives notification
+        subscriptionScheduler.sendDailyExpiryReminders();
+
         verify(notificationService, times(1)).createNotification(
                 eq(owner),
-                eq(com.cakeplatform.api.modules.notification.NotificationType.SUBSCRIPTION_EXPIRING),
+                eq(NotificationType.SUBSCRIPTION_EXPIRING),
                 eq("Subscription Expiring Soon"),
-                contains("expiring in 3 days"),
+                contains("in 3 days"),
                 eq("31"),
                 eq(true)
         );
-
-        // Sub 1 (cancelled) did NOT trigger notification with ID "30"
-        verify(notificationService, never()).createNotification(
-                any(),
-                any(),
-                any(),
-                any(),
-                eq("30"),
-                anyBoolean()
-        );
-    }
-
-    @Test
-    void testCancelledSubscriptionStillExpiresNormallyWhenTermEnds() {
-        Shop shop = new Shop();
-        shop.setId(2L);
-
-        Subscription cancelledExpired = new Subscription();
-        cancelledExpired.setId(40L);
-        cancelledExpired.setStatus(SubscriptionStatus.ACTIVE);
-        cancelledExpired.setExpiryDate(LocalDateTime.now().minusDays(1)); // Term ended
-        cancelledExpired.setCancelledAt(LocalDateTime.now().minusDays(10));
-        cancelledExpired.setShop(shop);
-
-        when(subscriptionRepository.findByStatus(SubscriptionStatus.ACTIVE))
-                .thenReturn(List.of(cancelledExpired));
-
-        subscriptionScheduler.processSubscriptionExpiries();
-
-        // Expire subscription must still be called for cancelled subscription whose term ended
-        verify(subscriptionService).expireSubscription(40L);
+        verify(notificationService, never()).createNotification(any(), any(), any(), any(), eq("30"), anyBoolean());
+        verify(notificationService, never()).createNotification(any(), any(), any(), any(), eq("32"), anyBoolean());
     }
 }

@@ -41,7 +41,25 @@ public final class DailyDashboardDto {
             List<ChannelBreakdownItem> salesByChannel,
             List<ProductPerformanceItem> salesByProduct,
             long unitemizedQuickTotalCount,
-            BigDecimal unitemizedQuickTotalGross
+            BigDecimal unitemizedQuickTotalGross,
+            // Stage 2.2 Category-Split Collections (Collection-Date Basis)
+            BigDecimal bakeryDirectCollected,
+            BigDecimal aggregatorCollected,
+            BigDecimal cardAcquirerCollected,
+            BigDecimal unknownLegacyCollected,
+            // Stage 2.2 Category-Split Expected Settlements (Sale-Date Basis)
+            BigDecimal expectedAggregatorSettlement,
+            BigDecimal expectedCardAcquirerSettlement,
+            // Stage 2.2 Category-Split Actual Settlements (Payout-Date Basis)
+            BigDecimal actualAggregatorSettlement,
+            BigDecimal actualCardAcquirerSettlement,
+            // Stage 2.2 Category-Split Reconciliation
+            BigDecimal outstandingAggregatorSettlement,
+            BigDecimal outstandingCardAcquirerSettlement,
+            BigDecimal overSettledAggregatorAmount,
+            BigDecimal overSettledCardAcquirerAmount,
+            // Stage 2.2 Legacy Fee Visibility
+            long unresolvedLegacyFeeEntryCount
     ) {}
 
     public record CollectionMethodItem(

@@ -71,6 +71,28 @@ public class E2eInternalController {
         return ResponseEntity.ok(accountProvisioner.ensureSyntheticAccounts());
     }
 
+    @PostMapping("/subscription-fixtures/seed")
+    public ResponseEntity<?> seedSubscriptionFixtures(
+            @RequestHeader(value = "X-E2E-Otp-Token", required = false) String suppliedToken
+    ) {
+        if (!isAuthorized(suppliedToken)) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of("error", "Unauthorized"));
+        }
+        return ResponseEntity.ok(accountProvisioner.provisionLifecycleSubscriptionFixtures());
+    }
+
+    @PostMapping("/subscription-fixtures/reset")
+    public ResponseEntity<?> resetSubscriptionFixtures(
+            @RequestHeader(value = "X-E2E-Otp-Token", required = false) String suppliedToken
+    ) {
+        if (!isAuthorized(suppliedToken)) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of("error", "Unauthorized"));
+        }
+        return ResponseEntity.ok(accountProvisioner.resetLifecycleSubscriptionFixtures());
+    }
+
     private boolean isAuthorized(String suppliedToken) {
         if (expectedToken == null || expectedToken.isBlank() || suppliedToken == null || suppliedToken.isBlank()) {
             return false;

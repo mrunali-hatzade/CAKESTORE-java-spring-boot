@@ -382,5 +382,14 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     BigDecimal sumFulfilledOrderValueForShopAndDate(
            @Param("shopId") Long shopId,
            @Param("date") java.time.LocalDate date);
+
+    @Query("SELECT o FROM Order o WHERE o.shop.id = :shopId " +
+           "AND o.createdAt >= :startUtc AND o.createdAt < :endUtc " +
+           "AND NOT EXISTS (SELECT 1 FROM SalesEntry se WHERE se.shop.id = :shopId AND se.sourceOrder.id = o.id) " +
+           "ORDER BY o.createdAt DESC, o.id DESC")
+    List<Order> findUnreconciledOrdersInWindow(
+           @Param("shopId") Long shopId,
+           @Param("startUtc") java.time.LocalDateTime startUtc,
+           @Param("endUtc") java.time.LocalDateTime endUtc);
 }
 

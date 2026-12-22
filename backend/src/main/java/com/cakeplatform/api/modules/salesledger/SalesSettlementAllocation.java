@@ -35,6 +35,12 @@ public class SalesSettlementAllocation {
     @Column(name = "allocated_amount", nullable = false, precision = 12, scale = 2)
     private BigDecimal allocatedAmount;
 
+    @Column(name = "settlement_category", length = 32)
+    private String settlementCategory;
+
+    @Column(name = "idempotency_key", length = 128)
+    private String idempotencyKey;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 

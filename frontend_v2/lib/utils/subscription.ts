@@ -1,33 +1,65 @@
 import type { SubscriptionRecord, SubscriptionStatusType } from '@/types/owner';
 
 /**
- * Calculates remaining calendar days from current date to subscription expiry date.
- * Uses date-only components (UTC normalized) to avoid timezone and hour/minute discrepancies.
- *
- * @param expiryDateStr ISO date string or formatted date string from backend
- * @param now Optional override for current date (useful for testing)
- * @returns Number of calendar days remaining, or null if expiry date is missing/invalid
+ * Parses a backend subscription timestamp string as UTC.
+ * Backend LocalDateTime values are stored and serialized in UTC without a 'Z' suffix.
+ */
+export function parseSubscriptionUtcDate(dateStr?: string | null): Date | null {
+  if (!dateStr || typeof dateStr !== 'string') return null;
+  const trimmed = dateStr.trim();
+  if (!trimmed) return null;
+
+  // Date-only (YYYY-MM-DD) -> midnight UTC
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const parsed = new Date(`${trimmed}T00:00:00Z`);
+    return isNaN(parsed.getTime()) ? null : parsed;
+  }
+
+  // Normalize space separator to 'T'
+  const isoNormalized = trimmed.replace(' ', 'T');
+  // Append 'Z' when no explicit timezone offset ('Z' or +/-HH:MM or +/-HHMM) is present
+  const hasOffset = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(isoNormalized);
+  const utcIso = hasOffset ? isoNormalized : `${isoNormalized}Z`;
+  const parsed = new Date(utcIso);
+  return isNaN(parsed.getTime()) ? null : parsed;
+}
+
+/**
+ * Formats a UTC subscription timestamp for display in the browser's local timezone.
+ */
+export function formatSubscriptionDate(
+  dateStr?: string | null,
+  options: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', year: 'numeric' }
+): string {
+  const parsed = parseSubscriptionUtcDate(dateStr);
+  if (!parsed) return '—';
+  return parsed.toLocaleDateString('en-IN', options);
+}
+
+/**
+ * Exact UTC expiry check: valid only while expiryDate > now.
+ */
+export function isSubscriptionExpiredAt(
+  expiryDateStr?: string | null,
+  now: Date = new Date()
+): boolean {
+  const parsed = parseSubscriptionUtcDate(expiryDateStr);
+  if (!parsed) return false;
+  return parsed.getTime() <= now.getTime();
+}
+
+/**
+ * Calculates remaining calendar days from current UTC date to subscription UTC expiry date.
  */
 export function calculateSubscriptionDaysRemaining(
   expiryDateStr?: string | null,
   now: Date = new Date()
 ): number | null {
-  if (!expiryDateStr) return null;
+  const parsed = parseSubscriptionUtcDate(expiryDateStr);
+  if (!parsed) return null;
 
-  // Split on either 'T' or space to extract YYYY-MM-DD
-  const datePart = expiryDateStr.split(/[T\s]/)[0];
-  const parts = datePart.split('-');
-  if (parts.length < 3) return null;
-
-  const targetYear = parseInt(parts[0], 10);
-  const targetMonth = parseInt(parts[1], 10) - 1; // 0-indexed in JS Date
-  const targetDay = parseInt(parts[2], 10);
-
-  if (isNaN(targetYear) || isNaN(targetMonth) || isNaN(targetDay)) return null;
-
-  // Normalize both dates to midnight UTC for pure calendar-day difference
-  const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
-  const targetUtc = Date.UTC(targetYear, targetMonth, targetDay);
+  const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const targetUtc = Date.UTC(parsed.getUTCFullYear(), parsed.getUTCMonth(), parsed.getUTCDate());
 
   const diffMs = targetUtc - todayUtc;
   return Math.round(diffMs / (1000 * 60 * 60 * 24));
@@ -52,7 +84,8 @@ export function getSubscriptionHeaderInfo(
   userRole?: string | null,
   hasShop: boolean = true
 ): SubscriptionHeaderInfo {
-  // If user is Admin and has no shop attached
+  const now = nowOverride ?? new Date();
+
   if ((userRole === 'ROLE_ADMIN' || userRole === 'ADMIN' || String(userRole).includes('ADMIN')) && !hasShop) {
     return {
       status: 'ADMIN_VIEW',
@@ -63,35 +96,55 @@ export function getSubscriptionHeaderInfo(
     };
   }
 
-  // Determine authoritative status: subscription status takes priority, falls back to shop status
-  const rawStatus = (subscription?.status || shopStatus || (!hasShop ? 'NO_SHOP' : 'NO_PLAN')).toUpperCase();
-  const daysRemaining = calculateSubscriptionDaysRemaining(subscription?.expiryDate, nowOverride);
+  const normalizedShopStatus = shopStatus ? shopStatus.toUpperCase() : null;
+  let rawStatus = (subscription?.status || normalizedShopStatus || (!hasShop ? 'NO_SHOP' : 'NO_PLAN')).toUpperCase();
 
-  // Map to CakeStore UI Badge variants
+  // Suspended shop overrides active subscription operational state in header
+  if (normalizedShopStatus === 'SUSPENDED') {
+    rawStatus = 'SUSPENDED';
+  }
+
+  const expiredByTimestamp =
+    (rawStatus === 'ACTIVE' || rawStatus === 'EXPIRING_SOON' || rawStatus === 'GRACE_PERIOD') &&
+    isSubscriptionExpiredAt(subscription?.expiryDate, now);
+
+  if (expiredByTimestamp) {
+    rawStatus = 'EXPIRED';
+  }
+
+  const daysRemaining = calculateSubscriptionDaysRemaining(subscription?.expiryDate, now);
+  const isCancellationScheduled = rawStatus === 'ACTIVE' && Boolean(subscription?.cancelledAt);
+
   let badgeVariant: 'default' | 'success' | 'warning' | 'error' = 'default';
   let badgeLabel = rawStatus.replace(/_/g, ' ');
 
-  switch (rawStatus) {
-    case 'ACTIVE':
-      badgeVariant = 'success';
-      break;
-    case 'EXPIRING_SOON':
-    case 'GRACE_PERIOD':
-      badgeVariant = 'warning';
-      break;
-    case 'EXPIRED':
-    case 'SUSPENDED':
-      badgeVariant = 'error';
-      break;
-    case 'NO_PLAN':
-    case 'PENDING':
-      badgeVariant = 'warning';
-      break;
-    case 'NO_SHOP':
-    case 'CANCELLED':
-    default:
-      badgeVariant = 'default';
-      break;
+  if (isCancellationScheduled) {
+    badgeVariant = 'warning';
+    badgeLabel = 'PENDING CANCELLATION';
+  } else {
+    switch (rawStatus) {
+      case 'ACTIVE':
+        badgeVariant = 'success';
+        break;
+      case 'EXPIRING_SOON':
+      case 'GRACE_PERIOD':
+        badgeVariant = 'warning';
+        break;
+      case 'EXPIRED':
+      case 'SUSPENDED':
+        badgeVariant = 'error';
+        break;
+      case 'NO_PLAN':
+      case 'PENDING':
+        badgeVariant = 'warning';
+        break;
+      case 'INACTIVE':
+      case 'NO_SHOP':
+      case 'CANCELLED':
+      default:
+        badgeVariant = 'default';
+        break;
+    }
   }
 
   let daysRemainingText = '';
@@ -101,17 +154,20 @@ export function getSubscriptionHeaderInfo(
     case 'EXPIRING_SOON':
       if (daysRemaining !== null) {
         if (daysRemaining > 1) {
-          daysRemainingText = `${daysRemaining} days left in subscription`;
+          daysRemainingText = isCancellationScheduled
+            ? `Cancels in ${daysRemaining} days`
+            : `${daysRemaining} days left in subscription`;
         } else if (daysRemaining === 1) {
-          daysRemainingText = '1 day left in subscription';
+          daysRemainingText = isCancellationScheduled
+            ? 'Cancels in 1 day'
+            : '1 day left in subscription';
         } else if (daysRemaining === 0) {
-          daysRemainingText = 'Expires today';
+          daysRemainingText = isCancellationScheduled ? 'Cancels today' : 'Expires today';
         } else {
-          // Negative remaining days must never display a positive number
           daysRemainingText = 'Subscription expired';
         }
       } else {
-        daysRemainingText = 'Active subscription';
+        daysRemainingText = isCancellationScheduled ? 'Cancellation scheduled' : 'Active subscription';
       }
       break;
 
@@ -130,7 +186,12 @@ export function getSubscriptionHeaderInfo(
       break;
 
     case 'SUSPENDED':
-      daysRemainingText = 'Subscription suspended';
+      daysRemainingText = 'Shop suspended';
+      break;
+
+    case 'INACTIVE':
+      badgeLabel = 'INACTIVE';
+      daysRemainingText = 'Shop inactive';
       break;
 
     case 'CANCELLED':

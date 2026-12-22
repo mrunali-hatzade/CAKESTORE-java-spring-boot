@@ -43,6 +43,30 @@ public class SalesLedgerAdjustment {
     @Column(name = "reason", length = 500)
     private String reason;
 
+    @Column(name = "refund_responsibility", length = 32)
+    private String refundResponsibility;
+
+    @Column(name = "issued_by", length = 64)
+    private String issuedBy;
+
+    @Column(name = "refund_payment_method", length = 32)
+    private String refundPaymentMethod;
+
+    @Column(name = "refunded_at")
+    private Instant refundedAt;
+
+    @Column(name = "external_refund_reference", length = 128)
+    private String externalRefundReference;
+
+    @Column(name = "is_goodwill_override", nullable = false)
+    private Boolean isGoodwillOverride = false;
+
+    @Column(name = "settlement_category", length = 32)
+    private String settlementCategory;
+
+    @Column(name = "settlement_provider", length = 32)
+    private String settlementProvider;
+
     @Column(name = "idempotency_key", length = 128)
     private String idempotencyKey;
 

@@ -32,6 +32,12 @@ public class SalesEntryCollection {
     @Column(name = "payment_method", nullable = false, length = 32)
     private String paymentMethod; // CASH, UPI, CARD, OTHER
 
+    @Column(name = "collection_source", nullable = false, length = 32)
+    private String collectionSource;
+
+    @Column(name = "settlement_provider", length = 32)
+    private String settlementProvider;
+
     @Column(name = "amount", nullable = false, precision = 12, scale = 2)
     private BigDecimal amount = BigDecimal.ZERO;
 

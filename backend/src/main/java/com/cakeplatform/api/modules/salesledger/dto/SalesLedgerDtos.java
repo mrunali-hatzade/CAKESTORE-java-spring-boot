@@ -1,5 +1,10 @@
 package com.cakeplatform.api.modules.salesledger.dto;
 
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -7,6 +12,14 @@ import java.util.List;
 public final class SalesLedgerDtos {
 
     private SalesLedgerDtos() {}
+
+    public record SettlementAdjustmentRequest(
+            @NotNull @DecimalMin("0.01") BigDecimal amount,
+            @NotBlank String settlementCategory,
+            @NotBlank @Size(max = 32) String settlementProvider,
+            @NotBlank @Size(max = 500) String reason,
+            @Size(max = 128) String idempotencyKey
+    ) {}
 
     public record ChannelOptionDTO(String code, String label) {}
 
@@ -28,6 +41,11 @@ public final class SalesLedgerDtos {
             BigDecimal expectedSettlementAmount,
             BigDecimal actualSettlementAmount,
             BigDecimal outstandingSettlementAmount,
+            BigDecimal bakeryDirectCollected,
+            BigDecimal aggregatorCollected,
+            BigDecimal cardAcquirerCollected,
+            BigDecimal expectedAggregatorSettlement,
+            BigDecimal expectedCardAcquirerSettlement,
             String currency
     ) {}
 

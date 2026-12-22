@@ -21,6 +21,54 @@ public class ShopAccessValidator {
     private final ShopRepository shopRepository;
     private final SubscriptionRepository subscriptionRepository;
 
+    private java.time.Clock clock = java.time.Clock.systemUTC();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setClock(java.time.Clock clock) {
+        if (clock != null) {
+            this.clock = clock;
+        }
+    }
+
+    private java.time.LocalDateTime nowUtc() {
+        return java.time.LocalDateTime.now(clock.withZone(java.time.ZoneOffset.UTC));
+    }
+
+    private boolean isUnexpired(Subscription subscription, java.time.LocalDateTime nowUtc) {
+        return subscription != null
+                && subscription.getStatus() == SubscriptionStatus.ACTIVE
+                && subscription.getExpiryDate() != null
+                && subscription.getExpiryDate().isAfter(nowUtc);
+    }
+
+    /**
+     * Resolves the shop's effective subscription for operational and catalog access checks.
+     * Always prefers the latest unexpired ACTIVE subscription so a newer PENDING, EXPIRED,
+     * CANCELLED, or other non-ACTIVE record can never hide a valid ACTIVE subscription.
+     * Falls back to the latest record only when no valid unexpired ACTIVE subscription exists
+     * so callers preserve accurate status-specific denial messages.
+     */
+    private Subscription resolveEffectiveSubscription(Long shopId, java.time.LocalDateTime nowUtc) {
+        List<Subscription> activeSubs = subscriptionRepository
+                .findByShopIdAndStatusOrderByExpiryDateDesc(shopId, SubscriptionStatus.ACTIVE);
+        if (activeSubs != null && !activeSubs.isEmpty()) {
+            for (Subscription candidate : activeSubs) {
+                if (isUnexpired(candidate, nowUtc)) {
+                    return candidate;
+                }
+            }
+        }
+
+        Subscription fallbackActive = subscriptionRepository
+                .findFirstByShopIdAndStatusOrderByCreatedAtDesc(shopId, SubscriptionStatus.ACTIVE)
+                .orElse(null);
+        if (isUnexpired(fallbackActive, nowUtc)) {
+            return fallbackActive;
+        }
+
+        return subscriptionRepository.findFirstByShopIdOrderByCreatedAtDesc(shopId).orElse(null);
+    }
+
     /**
      * Basic shop lookup by owner ID. Ensures tenant isolation (shop belongs to owner).
      * Does NOT enforce operational lifecycle gating, allowing account recovery, settings, and subscription viewing.
@@ -55,15 +103,23 @@ public class ShopAccessValidator {
             throw new com.cakeplatform.api.exception.SubscriptionExpiredException("Shop is suspended by administration. Please contact support.");
         }
 
-        // Check 2: Active Subscription
-        Subscription latestSub = subscriptionRepository.findFirstByShopIdOrderByCreatedAtDesc(shop.getId())
-                .orElseThrow(() -> new com.cakeplatform.api.exception.SubscriptionExpiredException("No subscription found. Please subscribe to a plan."));
+        // Check 2: Prefer latest unexpired ACTIVE subscription; never let a newer non-ACTIVE row hide it
+        java.time.LocalDateTime nowUtc = nowUtc();
+        Subscription effectiveSub = resolveEffectiveSubscription(shop.getId(), nowUtc);
+        if (effectiveSub == null) {
+            throw new com.cakeplatform.api.exception.SubscriptionExpiredException("No subscription found. Please subscribe to a plan.");
+        }
 
-        if (latestSub.getStatus() == SubscriptionStatus.EXPIRED || 
-            latestSub.getStatus() == SubscriptionStatus.SUSPENDED || 
-            latestSub.getStatus() == SubscriptionStatus.CANCELLED ||
-            (latestSub.getExpiryDate() != null && latestSub.getExpiryDate().isBefore(java.time.LocalDateTime.now()))) {
-            throw new com.cakeplatform.api.exception.SubscriptionExpiredException("Subscription is " + latestSub.getStatus().name() + ". Please renew to access this feature.");
+        if (effectiveSub.getStatus() == SubscriptionStatus.PENDING) {
+            throw new com.cakeplatform.api.exception.SubscriptionExpiredException("Subscription is PENDING. Please renew to access this feature.");
+        }
+
+        if (effectiveSub.getStatus() == SubscriptionStatus.EXPIRED ||
+            effectiveSub.getStatus() == SubscriptionStatus.SUSPENDED ||
+            effectiveSub.getStatus() == SubscriptionStatus.CANCELLED ||
+            effectiveSub.getExpiryDate() == null ||
+            !effectiveSub.getExpiryDate().isAfter(nowUtc)) {
+            throw new com.cakeplatform.api.exception.SubscriptionExpiredException("Subscription is " + effectiveSub.getStatus().name() + ". Please renew to access this feature.");
         }
 
         // Check 3: Shop must be ACTIVE
@@ -115,14 +171,22 @@ public class ShopAccessValidator {
             throw new com.cakeplatform.api.exception.SubscriptionExpiredException("Shop is suspended by administration. Catalog editing is blocked. Please contact support.");
         }
 
-        Subscription latestSub = subscriptionRepository.findFirstByShopIdOrderByCreatedAtDesc(shop.getId())
-                .orElseThrow(() -> new com.cakeplatform.api.exception.SubscriptionExpiredException("No subscription found. Please subscribe to a plan."));
+        java.time.LocalDateTime nowUtc = nowUtc();
+        Subscription effectiveSub = resolveEffectiveSubscription(shop.getId(), nowUtc);
+        if (effectiveSub == null) {
+            throw new com.cakeplatform.api.exception.SubscriptionExpiredException("No subscription found. Please subscribe to a plan.");
+        }
 
-        if (latestSub.getStatus() == SubscriptionStatus.EXPIRED || 
-            latestSub.getStatus() == SubscriptionStatus.SUSPENDED || 
-            latestSub.getStatus() == SubscriptionStatus.CANCELLED ||
-            (latestSub.getExpiryDate() != null && latestSub.getExpiryDate().isBefore(java.time.LocalDateTime.now()))) {
-            throw new com.cakeplatform.api.exception.SubscriptionExpiredException("Subscription is " + latestSub.getStatus().name() + ". Please renew to edit your catalog or capacity.");
+        if (effectiveSub.getStatus() == SubscriptionStatus.PENDING) {
+            throw new com.cakeplatform.api.exception.SubscriptionExpiredException("Subscription is PENDING. Please renew to edit your catalog or capacity.");
+        }
+
+        if (effectiveSub.getStatus() == SubscriptionStatus.EXPIRED ||
+            effectiveSub.getStatus() == SubscriptionStatus.SUSPENDED ||
+            effectiveSub.getStatus() == SubscriptionStatus.CANCELLED ||
+            effectiveSub.getExpiryDate() == null ||
+            !effectiveSub.getExpiryDate().isAfter(nowUtc)) {
+            throw new com.cakeplatform.api.exception.SubscriptionExpiredException("Subscription is " + effectiveSub.getStatus().name() + ". Please renew to edit your catalog or capacity.");
         }
 
         return shop;

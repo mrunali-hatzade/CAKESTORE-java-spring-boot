@@ -230,44 +230,99 @@ export function UnifiedDailySalesSection() {
             </Card>
           </div>
 
-          {/* D. Refund & Discrepancy Notice */}
-          {(!data.refundComponentAttributionSupported || data.overRefundDiscrepancyAmount > 0) && (
-            <div className="p-3 rounded-xl bg-amber-50/80 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-              <div className="space-y-1">
-                {!data.refundComponentAttributionSupported && (
+          {/* D. Refund, Discrepancy & Legacy Fee Notices */}
+          {(!data.refundComponentAttributionSupported ||
+            data.overRefundDiscrepancyAmount > 0 ||
+            (data.unresolvedLegacyFeeEntryCount ?? 0) > 0) && (
+            <div className="space-y-2">
+              {(!data.refundComponentAttributionSupported || data.overRefundDiscrepancyAmount > 0) && (
+                <div className="p-3 rounded-xl bg-amber-50/80 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    {!data.refundComponentAttributionSupported && (
+                      <p>
+                        Product, delivery, and tax refund attribution is unavailable. Total customer refunds ({formatInr(data.totalCustomerRefunds)}) are reported separately.
+                      </p>
+                    )}
+                    {data.overRefundDiscrepancyAmount > 0 && (
+                      <p className="font-semibold text-rose-800">
+                        Over-refund discrepancy detected: {formatInr(data.overRefundDiscrepancyAmount)}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {(data.unresolvedLegacyFeeEntryCount ?? 0) > 0 && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl bg-amber-50/80 border border-amber-200 text-xs text-amber-900 flex items-start gap-2"
+                >
+                  <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
                   <p>
-                    Product, delivery, and tax refund attribution is unavailable. Total customer refunds ({formatInr(data.totalCustomerRefunds)}) are reported separately.
+                    {data.unresolvedLegacyFeeEntryCount} historical sales{' '}
+                    {data.unresolvedLegacyFeeEntryCount === 1 ? 'entry has' : 'entries have'} unresolved fee attribution. Their fees have not been reliably classified, so these amounts should not be treated as confirmed net receivables. Settlement allocation for affected entries remains restricted until fee attribution is resolved.
                   </p>
-                )}
-                {data.overRefundDiscrepancyAmount > 0 && (
-                  <p className="font-semibold text-rose-800">
-                    Over-refund discrepancy detected: {formatInr(data.overRefundDiscrepancyAmount)}
-                  </p>
-                )}
-              </div>
+                </div>
+              )}
             </div>
           )}
 
           {/* B. Collections & C. Settlement Overview */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <Card className="p-4 border-owner-border bg-white shadow-soft space-y-3">
-              <h3 className="text-sm font-semibold text-owner-heading">Collections by Method</h3>
-              {data.collectionsByMethod.length === 0 ? (
-                <p className="text-xs text-owner-muted">No collections recorded in this period.</p>
-              ) : (
-                <div className="space-y-2">
-                  {data.collectionsByMethod.map((c) => (
-                    <div key={c.paymentMethod} className="flex items-center justify-between text-xs">
-                      <span className="text-owner-muted">{c.paymentMethod}</span>
-                      <span className="font-medium text-owner-heading">{formatInr(c.netCollected)}</span>
+            <Card className="p-4 border-owner-border bg-white shadow-soft space-y-4">
+              <div className="space-y-2">
+                <h3 className="text-sm font-semibold text-owner-heading">Collection by Source</h3>
+                <div className="space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-owner-muted font-medium">Bakery-Direct Collected</span>
+                    <span className="font-medium text-owner-heading">
+                      {formatInr(data.bakeryDirectCollected ?? 0)}
+                    </span>
+                  </div>
+                  <div className="pl-3 border-l-2 border-owner-border flex items-center justify-between gap-2 text-[11px] text-owner-muted">
+                    <span>Includes Card-Acquirer (subset)</span>
+                    <span>{formatInr(data.cardAcquirerCollected ?? 0)}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-owner-muted font-medium">Aggregator Collected</span>
+                    <span className="font-medium text-owner-heading">
+                      {formatInr(data.aggregatorCollected ?? 0)}
+                    </span>
+                  </div>
+                  {(data.unknownLegacyCollected ?? 0) > 0 && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-owner-muted font-medium">Unknown Legacy Collected</span>
+                      <span className="font-medium text-owner-heading">
+                        {formatInr(data.unknownLegacyCollected)}
+                      </span>
                     </div>
-                  ))}
+                  )}
+                  <div className="pt-1.5 border-t border-owner-border flex items-center justify-between gap-2 font-semibold text-owner-heading">
+                    <span>Total Collected</span>
+                    <span>{formatInr(data.totalCollected ?? 0)}</span>
+                  </div>
                 </div>
-              )}
+              </div>
+
+              <div className="pt-3 border-t border-owner-border space-y-2">
+                <h3 className="text-sm font-semibold text-owner-heading">Collections by Method</h3>
+                {data.collectionsByMethod.length === 0 ? (
+                  <p className="text-xs text-owner-muted">No collections recorded in this period.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {data.collectionsByMethod.map((c) => (
+                      <div key={c.paymentMethod} className="flex items-center justify-between text-xs">
+                        <span className="text-owner-muted">{c.paymentMethod}</span>
+                        <span className="font-medium text-owner-heading">{formatInr(c.netCollected)}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </Card>
 
-            <Card className="p-4 border-owner-border bg-white shadow-soft space-y-3">
+            <Card className="p-4 border-owner-border bg-white shadow-soft space-y-4">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-owner-heading">Settlement Overview</h3>
                 <Badge variant="info" className="text-[10px] flex items-center gap-1">
@@ -275,30 +330,103 @@ export function UnifiedDailySalesSection() {
                 </Badge>
               </div>
               <div className="space-y-2 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="text-owner-muted">Expected Settlement (Sales-Date Basis)</span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-owner-muted" title="Settlement obligations from sales made during the selected period">
+                    Expected Settlement (Sales-Date Basis)
+                  </span>
                   <span className="font-medium text-owner-heading">{formatInr(data.expectedSettlement)}</span>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-owner-muted">Actual Settlement (Payout-Date Basis)</span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-owner-muted" title="Payouts received during the selected period">
+                    Actual Settlement (Payout-Date Basis)
+                  </span>
                   <span className="font-medium text-owner-heading">{formatInr(data.actualSettlement)}</span>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-owner-muted">Outstanding Settlement</span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-owner-muted" title="Current unpaid balance for sales made during the selected period">
+                    Outstanding Settlement
+                  </span>
                   <span className="font-medium text-owner-heading">{formatInr(data.outstandingSettlement)}</span>
                 </div>
                 {data.overSettledAmount > 0 && (
-                  <div className="flex items-center justify-between text-amber-800">
-                    <span>Over-Settled Amount</span>
+                  <div className="flex items-center justify-between gap-2 text-amber-800">
+                    <span title="Allocations linked to sales in this period that exceed expected obligations">
+                      Over-Settled Amount
+                    </span>
                     <span className="font-semibold">{formatInr(data.overSettledAmount)}</span>
                   </div>
                 )}
                 {data.pendingReconciliationGatewayAmount > 0 && (
-                  <div className="flex items-center justify-between text-blue-800">
+                  <div className="flex items-center justify-between gap-2 text-blue-800">
                     <span>Pending Reconciliation Gateway</span>
                     <span className="font-semibold">{formatInr(data.pendingReconciliationGatewayAmount)}</span>
                   </div>
                 )}
+                <p className="text-[11px] text-owner-muted pt-1">
+                  Expected = sales obligations in this period · Actual = payouts received in this period · Outstanding / Over-settled = current status of sales made in this period.
+                </p>
+              </div>
+
+              <div className="pt-3 border-t border-owner-border grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                <div className="space-y-1.5">
+                  <h4 className="font-semibold text-owner-heading">Aggregator Settlement</h4>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-owner-muted">Expected</span>
+                    <span className="font-medium text-owner-heading">
+                      {formatInr(data.expectedAggregatorSettlement ?? 0)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-owner-muted">Actual</span>
+                    <span className="font-medium text-owner-heading">
+                      {formatInr(data.actualAggregatorSettlement ?? 0)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-owner-muted">Outstanding</span>
+                    <span className="font-medium text-owner-heading">
+                      {formatInr(data.outstandingAggregatorSettlement ?? 0)}
+                    </span>
+                  </div>
+                  {(data.overSettledAggregatorAmount ?? 0) > 0 && (
+                    <div className="flex items-center justify-between gap-2 text-amber-800">
+                      <span>Over-settled</span>
+                      <span className="font-semibold">
+                        {formatInr(data.overSettledAggregatorAmount)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <h4 className="font-semibold text-owner-heading">Card-Acquirer Settlement</h4>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-owner-muted">Expected</span>
+                    <span className="font-medium text-owner-heading">
+                      {formatInr(data.expectedCardAcquirerSettlement ?? 0)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-owner-muted">Actual</span>
+                    <span className="font-medium text-owner-heading">
+                      {formatInr(data.actualCardAcquirerSettlement ?? 0)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-owner-muted">Outstanding</span>
+                    <span className="font-medium text-owner-heading">
+                      {formatInr(data.outstandingCardAcquirerSettlement ?? 0)}
+                    </span>
+                  </div>
+                  {(data.overSettledCardAcquirerAmount ?? 0) > 0 && (
+                    <div className="flex items-center justify-between gap-2 text-amber-800">
+                      <span>Over-settled</span>
+                      <span className="font-semibold">
+                        {formatInr(data.overSettledCardAcquirerAmount)}
+                      </span>
+                    </div>
+                  )}
+                </div>
               </div>
             </Card>
           </div>

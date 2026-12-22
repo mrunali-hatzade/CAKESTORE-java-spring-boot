@@ -34,3 +34,53 @@ export async function ensureE2eCatalogSeeded(
   }
   return (await res.json()) as E2eSeedCatalog;
 }
+
+export interface E2eLifecycleSubscriptionSeedResult {
+  operation: string;
+  lifecycleShopId: number;
+  tier1PlanName: string;
+  tier2PlanName: string;
+  queued1Id: number;
+  queued1StartDate: string;
+  queued1ExpiryDate: string;
+  queued2Id: number;
+  queued2StartDate: string;
+  queued2ExpiryDate: string;
+  completedPaymentId: number;
+  failedPaymentId: number;
+}
+
+export interface E2eLifecycleSubscriptionResetResult {
+  operation: string;
+  lifecycleShopId?: number;
+  deletedPayments: number;
+  deletedQueuedSubscriptions: number;
+}
+
+export async function seedLifecycleSubscriptionFixtures(
+  request: APIRequestContext
+): Promise<E2eLifecycleSubscriptionSeedResult> {
+  const res = await request.post(`${E2E_API_URL}/__e2e__/subscription-fixtures/seed`, {
+    headers: {
+      'X-E2E-Otp-Token': E2E_OTP_CAPTURE_TOKEN,
+    },
+  });
+  if (!res.ok()) {
+    throw new Error(`Failed to seed lifecycle subscription fixtures: HTTP ${res.status()}`);
+  }
+  return (await res.json()) as E2eLifecycleSubscriptionSeedResult;
+}
+
+export async function resetLifecycleSubscriptionFixtures(
+  request: APIRequestContext
+): Promise<E2eLifecycleSubscriptionResetResult> {
+  const res = await request.post(`${E2E_API_URL}/__e2e__/subscription-fixtures/reset`, {
+    headers: {
+      'X-E2E-Otp-Token': E2E_OTP_CAPTURE_TOKEN,
+    },
+  });
+  if (!res.ok()) {
+    throw new Error(`Failed to reset lifecycle subscription fixtures: HTTP ${res.status()}`);
+  }
+  return (await res.json()) as E2eLifecycleSubscriptionResetResult;
+}

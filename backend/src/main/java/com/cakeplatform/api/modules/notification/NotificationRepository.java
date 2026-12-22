@@ -25,5 +25,8 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
     List<Object[]> countUnreadGroupedByType(@Param("recipientId") Long recipientId);
 
     void deleteByRecipientId(Long recipientId);
+
+    boolean existsByRecipientIdAndTypeAndReferenceIdAndMessageContaining(
+            Long recipientId, NotificationType type, String referenceId, String messageFragment);
 }
 

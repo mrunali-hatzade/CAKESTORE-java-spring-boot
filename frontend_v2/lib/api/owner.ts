@@ -224,7 +224,8 @@ export const ownerApi = {
   // Subscription
   getSubscription: async (): Promise<SubscriptionRecord | null> => {
     try {
-      return await apiClient.get<SubscriptionRecord>('/api/owner/subscriptions/current');
+      const res = await apiClient.get<SubscriptionRecord | Record<string, never>>('/api/owner/subscriptions/current');
+      return res && 'id' in res && typeof res.id === 'number' ? (res as SubscriptionRecord) : null;
     } catch {
       return null;
     }
@@ -232,15 +233,25 @@ export const ownerApi = {
 
   getCurrentSubscription: async (): Promise<SubscriptionRecord | null> => {
     try {
-      return await apiClient.get<SubscriptionRecord>('/api/owner/subscriptions/current');
+      const res = await apiClient.get<SubscriptionRecord | Record<string, never>>('/api/owner/subscriptions/current');
+      return res && 'id' in res && typeof res.id === 'number' ? (res as SubscriptionRecord) : null;
     } catch {
       return null;
     }
   },
 
+  getQueuedSubscriptions: async (): Promise<import('@/types/owner').QueuedSubscriptionRecord[]> => {
+    const res = await apiClient.get<import('@/types/owner').QueuedSubscriptionRecord[]>('/api/owner/subscriptions/queued');
+    return Array.isArray(res) ? res : [];
+  },
+
   cancelSubscription: async (reason?: string): Promise<SubscriptionRecord> => {
     const payload = reason && reason.trim() ? { reason: reason.trim() } : {};
     return apiClient.post<SubscriptionRecord>('/api/owner/subscriptions/cancel', payload);
+  },
+
+  resumeSubscription: async (): Promise<SubscriptionRecord> => {
+    return apiClient.post<SubscriptionRecord>('/api/owner/subscriptions/resume', {});
   },
 
   // Stage C: Owner Payments & Invoices (Paginated)

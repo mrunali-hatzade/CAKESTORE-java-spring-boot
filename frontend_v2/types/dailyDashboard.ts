@@ -47,4 +47,22 @@ export interface DailyDashboardResponse {
   salesByProduct: ProductPerformanceItem[];
   unitemizedQuickTotalCount: number;
   unitemizedQuickTotalGross: number;
+  // Stage 2.2 Category-Split Collections (Collection-Date Basis)
+  bakeryDirectCollected?: number;
+  aggregatorCollected?: number;
+  cardAcquirerCollected?: number;
+  unknownLegacyCollected?: number;
+  // Stage 2.2 Category-Split Expected Settlements (Sale-Date Basis)
+  expectedAggregatorSettlement?: number;
+  expectedCardAcquirerSettlement?: number;
+  // Stage 2.2 Category-Split Actual Settlements (Payout-Date Basis)
+  actualAggregatorSettlement?: number;
+  actualCardAcquirerSettlement?: number;
+  // Stage 2.2 Category-Split Reconciliation
+  outstandingAggregatorSettlement?: number;
+  outstandingCardAcquirerSettlement?: number;
+  overSettledAggregatorAmount?: number;
+  overSettledCardAcquirerAmount?: number;
+  // Stage 2.2 Legacy Fee Visibility
+  unresolvedLegacyFeeEntryCount?: number;
 }

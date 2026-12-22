@@ -59,7 +59,7 @@ public class RazorpayService {
         return this.keySecret;
     }
 
-    private String getActiveWebhookSecret() {
+    public String getActiveWebhookSecret() {
         com.cakeplatform.api.modules.settings.GlobalSettings s = settingsService.getSettings();
         if (s != null && s.getRazorpayWebhookSecret() != null && !s.getRazorpayWebhookSecret().isBlank()) return s.getRazorpayWebhookSecret();
         return this.webhookSecret;

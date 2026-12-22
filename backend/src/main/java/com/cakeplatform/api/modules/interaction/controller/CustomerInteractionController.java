@@ -18,9 +18,15 @@ public class CustomerInteractionController {
     private final InteractionService interactionService;
     private final FeedbackRepository feedbackRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cakeplatform.api.modules.storefront.CustomerStorefrontService customerStorefrontService;
+
     @GetMapping("/feedback")
     public ResponseEntity<List<Feedback>> getShopFeedback(@PathVariable Long shopId) {
-        // Return only approved non-deleted feedback for storefront
+        if (customerStorefrontService != null) {
+            customerStorefrontService.getActiveShop(shopId);
+        }
+        // Return only approved non-deleted feedback for eligible storefront
         return ResponseEntity.ok(feedbackRepository.findByShopIdAndIsApprovedTrueAndDeletedAtIsNullOrderByCreatedAtDesc(shopId));
     }
 

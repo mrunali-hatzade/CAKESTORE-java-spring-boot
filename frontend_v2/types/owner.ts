@@ -359,6 +359,17 @@ export interface SubscriptionRecord {
   updatedAt: string;
 }
 
+export interface QueuedSubscriptionRecord {
+  id: number;
+  planId?: number | null;
+  planName?: string | null;
+  price?: number | null;
+  billingCycle?: string | null;
+  startDate?: string | null;
+  expiryDate?: string | null;
+  status: SubscriptionStatusType;
+}
+
 export interface PaymentMockResult {
   message: string;
   orderId: string;
